@@ -5,6 +5,7 @@ import hashlib,json,httpx
 from .graph import build,GRAPH
 from .memory import retrieve,learned_preferences,now
 from .config import setting
+from .knowledge import rebuild
 @contextmanager
 def saver(store):
     if store.dsn:
@@ -31,8 +32,10 @@ def initial(store,user,q,profiles):
     history=store.get(user,"session",q.get("session_id") or "") or {}
     previous=history.get("turns",[])[-4:] if q.get("memory_enabled",True) else []
     query=q["intent"]+" "+" ".join(t["intent"] for t in previous)
-    selected=retrieve(store.list(user,"memory"),query) if q.get("memory_enabled",True) else []
-    return {"request":q,"profiles":profiles,"catalog":store.list(user,"catalog"),
+    selected=retrieve(store.memory_candidates(user,query),query) if q.get("memory_enabled",True) else []
+    catalog=store.list(user,"catalog")
+    matches=rebuild(user,profiles,catalog,selected) if not q.get("members") else None
+    return {"request":q,"profiles":profiles,"catalog":catalog,"external_graph_matches":matches,
             "memories":[{k:v for k,v in m.items() if k not in ("note","media_url")} for m in selected],
             "prior":previous,"preference_weights":learned_preferences(store,user) if q.get("memory_enabled",True) else {},
             "routes":model_routes(q["intent"]) if q.get("model_routing") else [],"candidates":[],"insights":[],"attempts":0}
@@ -73,7 +76,7 @@ def execute_run(store,user,q,profiles,key=None):
         store.cas(user,"run",key,claimed,{**claimed,"status":"failed"})
         raise RunFailed(key)
 def purge_checkpoints(store,user):
-    runs=store.list(user,"run")
+    runs=[r for key in store.all_ids(user,"run") if (r:=store.get(user,"run",key)) is not None]
     if any(r["status"]=="running" for r in runs): raise ValueError("Active run")
     with saver(store) as cp:
         for r in runs:

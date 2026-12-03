@@ -54,7 +54,7 @@ The API is the trust boundary. Every user request is authenticated using constan
 | GraphRAG | Explicit preference → tag → experience traversal | Local graph traversal and ranking; no indexed graph DB |
 | Social compatibility | Compute shared interests | Mutual consent only |
 | Social negotiation | Explain shared constraints | Persisted ballots and constraint reconciliation; no calendar agents |
-| Opportunity | On-demand catalog discovery summary | No autonomous scheduled scans |
+| Opportunity | On-demand catalog discovery summary | Opt-in recurring read-only discovery worker |
 | Dining | Filter and score restaurants | Catalog |
 | Entertainment | Filter and score events | Catalog |
 | Travel | Filter and score travel experiences | No routing or live inventory |
@@ -219,12 +219,18 @@ Reference PostgreSQL/Redis deployment: set POSTGRES_PASSWORD and application sec
 
     docker compose -f compose.production.yaml up --build
 
-PostgreSQL stores app state and checkpoint tables; Redis rate-limits via atomic fixed-window counters. The pgvector image is available but indexed pgvector retrieval is not implemented. Discovery is a configurable HTTPS contract accepting {city,query} and returning an array of Experience objects. Model routing is opt-in, transmits request intent only and validates categories. Embedding provider use requires separate explicit ingest/query consent.
+PostgreSQL stores app state and checkpoint tables; Redis rate-limits via atomic fixed-window counters. Optional LC_PGVECTOR=true creates a 256-dimensional local feature vector table and HNSW cosine index in PostgreSQL; owner-scoped nearest neighbors augment the bounded lexical pool. Stored remote semantic vectors are ranked in application code. Configure LC_NEO4J_URI, LC_NEO4J_USER, LC_NEO4J_PASSWORD and optionally LC_NEO4J_DATABASE to enable persistent owner-scoped solo knowledge graph snapshots. Existing vectors are not automatically backfilled; re-ingest older memories or migrate them before enabling the index. Discovery is a configurable HTTPS contract accepting {city,query} and returning an array of Experience objects. Model routing is opt-in, transmits request intent only and validates categories. Embedding provider use requires separate explicit ingest/query consent.
 
 ### Private media and nostalgia studio
 
 The media service accepts explicitly consented JPEG/PNG/WebP uploads (raw request body, X-Media-Consent: yes), normalizes to JPEG and strips metadata. POST /v1/media/montage accepts {"image_ids":["owner-image-uuid"],"seconds_per_image":3,"consent":true}. FFmpeg renders a real 720×1280 H.264 MP4 from 1–12 authorized images. GET /v1/media lists assets, GET /v1/media/{id} streams a private asset. Local Docker includes FFmpeg. Native installs need FFmpeg on PATH. Generated media is not automatically published; authorized hosting is required for the Instagram Reels adapter.
 
+### Recurring opportunity discovery and deployment
+
+PUT /v1/watch accepts {city,query,interval_minutes,consent:true}; the worker polls due subscriptions using a durable CAS claim. Run python -m lifecanvas.worker against the same configured PostgreSQL database. GET /v1/watch inspects and DELETE /v1/watch cancels future scans. Discoveries and failures are stored as owner-scoped events; no notifications or bookings are automatically sent. A claimed failed scan waits until the next interval. Cancellation cannot retract an already in-flight provider request. The worker is a polling service, not Kafka or a durable broker.
+
+[Reference Kubernetes manifests](deploy/kubernetes.yaml) include API and discovery-worker workloads, private media PVC, probes and resource requests/limits. Supply a tested image, external database services, a Kubernetes Secret and TLS ingress. The manifest is not a deployed cluster. Run python -m evals.memory_benchmark for a tiny deterministic smoke evaluation; it is not a measured production-quality benchmark.
+
 ## Implementation boundaries
 
-This is an executable, production-oriented reference implementation, not a fully deployed or audited production service. Live Meta features depend on credentials, permissions and use-case policy. Native device applications, private Meta social graph integration, Vibes rendering, native Muse adapter, live inventory without contracted providers, autonomous participant agents, indexed vector/Neo4j retrieval and multi-region infrastructure are **not implemented**. Solo checkpoints and failed-run resumption are implemented; shared group runs omit checkpoints to avoid retaining other participants' profile data. Hard crashes may leave running records requiring operator recovery. Memory deletion purges solo checkpoints but derived plans/session history may remain. The browser interface exposes a subset of the API; group consent is managed via API. Integration tests use a mocked provider rather than sending real messages or making real bookings. No affiliation with or endorsement by Meta is implied.
+This is an executable, production-oriented reference implementation, not a fully deployed or audited production service. Live Meta features depend on credentials, permissions and use-case policy. Native device applications, private Meta social graph integration, Vibes rendering, native Muse adapter, live inventory without contracted providers, autonomous participant agents, multi-region infrastructure are **not implemented**. Solo checkpoints and failed-run resumption are implemented; shared group runs omit checkpoints to avoid retaining other participants' profile data. Hard crashes may leave running records requiring operator recovery. Memory deletion purges solo checkpoints but derived plans/session history may remain. The browser interface exposes a subset of the API; group consent is managed via API. Integration tests use a mocked provider rather than sending real messages or making real bookings. No affiliation with or endorsement by Meta is implied.

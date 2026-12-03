@@ -1,0 +1,117 @@
+# Reference topology: create Secret lifecanvas-env with application/provider secrets first.
+# Provision Postgres, Redis and optional Neo4j separately; configure DSNs in the Secret.
+# Replace image with a tested immutable release digest. Install a TLS ingress separately.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lifecanvas-media
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lifecanvas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: lifecanvas
+  template:
+    metadata:
+      labels:
+        app: lifecanvas
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+      - name: api
+        image: lifecanvas:replace-with-tested-release
+        envFrom:
+        - secretRef:
+            name: lifecanvas-env
+        env:
+        - name: LC_MEDIA_DIR
+          value: /data/media
+        ports:
+        - containerPort: 8000
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+        resources:
+          requests:
+            cpu: 250m
+            memory: 256Mi
+          limits:
+            cpu: "2"
+            memory: 1Gi
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8000
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+        volumeMounts:
+        - name: media
+          mountPath: /data
+      volumes:
+      - name: media
+        persistentVolumeClaim:
+          claimName: lifecanvas-media
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lifecanvas
+spec:
+  selector:
+    app: lifecanvas
+  ports:
+  - port: 80
+    targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lifecanvas-discovery-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: lifecanvas-worker
+  template:
+    metadata:
+      labels:
+        app: lifecanvas-worker
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+      - name: worker
+        image: lifecanvas:replace-with-tested-release
+        command: ["python","-m","lifecanvas.worker"]
+        envFrom:
+        - secretRef:
+            name: lifecanvas-env
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi

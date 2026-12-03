@@ -102,6 +102,8 @@ def memories(user=Depends(owner),store=Depends(db)): return [memory_public(m) fo
 def delete_memory(key:str,user=Depends(owner),store=Depends(db)):
     try: purge_checkpoints(store,user)
     except ValueError: raise HTTPException(409,"Active run; retry after completion")
+    from .knowledge import erase
+    erase(user)
     store.delete(user,"memory",key);store.delete(user,"memory_summary","consolidated");return {"deleted":True}
 @app.post("/v1/capture")
 def capture(c:Capture,user=Depends(owner),store=Depends(db)):
@@ -203,6 +205,8 @@ def erase(user=Depends(owner),store=Depends(db)):
     try: purge_checkpoints(store,user)
     except ValueError: raise HTTPException(409,"Active run")
     from .media import erase_media
+    from .knowledge import erase
+    erase(user)
     erase_media(user)
     store.erase(user);return {"deleted_local_data":True,"external_data_deleted":False}
 
@@ -213,7 +217,7 @@ class SearchMemory(BaseModel):
     external:bool=False
 @app.post("/v1/memory/search")
 def search_memory(q:SearchMemory,user=Depends(owner),store=Depends(db)):
-    try: return retrieve(store.list(user,"memory"),q.query,q.limit,q.external,q.category)
+    try: return retrieve(store.memory_candidates(user,q.query),q.query,q.limit,q.external,q.category)
     except Exception: raise HTTPException(502,"Retrieval provider unavailable")
 @app.post("/v1/memory/consolidate")
 def consolidate_memory(user=Depends(owner),store=Depends(db)): return consolidate(store,user)
@@ -309,3 +313,19 @@ def media_file(key:str,user=Depends(owner),store=Depends(db)):
     path=asset_path(user,key,record["extension"])
     if not path.is_file(): raise HTTPException(404,"Media missing")
     return FileResponse(path,media_type=record["mime"],headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+
+class WatchRequest(BaseModel):
+    city:str=Field(min_length=1,max_length=120)
+    query:str=Field(min_length=1,max_length=500)
+    interval_minutes:int=Field(ge=60,le=10080)
+    consent:bool
+@app.put("/v1/watch")
+def watch(q:WatchRequest,user=Depends(owner),store=Depends(db)):
+    if not q.consent: raise HTTPException(403,"Explicit recurring provider consent required")
+    record={"id":"discovery","city":q.city,"query":q.query,"interval_minutes":q.interval_minutes,"next_due":time.time(),"enabled":True}
+    store.put(user,"watch","discovery",record);return record
+@app.get("/v1/watch")
+def watch_status(user=Depends(owner),store=Depends(db)): return store.get(user,"watch","discovery") or {"enabled":False}
+@app.delete("/v1/watch")
+def watch_stop(user=Depends(owner),store=Depends(db)):
+    store.delete(user,"watch","discovery");return {"enabled":False}

@@ -16,6 +16,7 @@ class State(TypedDict, total=False):
     preference_weights: dict
     attempts: int
     graph_matches: list[str]
+    external_graph_matches: list[str] | None
     candidates: Annotated[list[dict],add]
     insights: Annotated[list[dict],add]
     itinerary: list[dict]
@@ -38,7 +39,8 @@ def supervisor(s):
 
 def graph_rag(s):
     paths=graph_paths(s["profiles"],s["catalog"],s["memories"])
-    return {"graph_matches":sorted({p[-1][1] for p in paths}),"insights":[{"agent":"graph_rag","path_count":len(paths)}]}
+    matches=s.get("external_graph_matches")
+    return {"graph_matches":matches if matches is not None else sorted({p[-1][1] for p in paths}),"insights":[{"agent":"graph_rag","path_count":len(paths),"backend":"neo4j" if matches is not None else "local"}]}
 
 def life_twin(s):
     return {"insights":[{"agent":"life_twin","interests":s["terms"],"memory_count":len(s["memories"])}]}

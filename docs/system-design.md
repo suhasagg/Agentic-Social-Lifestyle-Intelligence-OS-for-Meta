@@ -86,3 +86,12 @@ flowchart LR
 ```
 
 The media API caps uploads at 10 MiB, normalizes decoded images to RGB JPEG with EXIF stripped, and uses owner-scoped IDs. The renderer accepts only local normalized images, fixed subprocess arguments, temporary directories, a 90-second timeout and at most 60 seconds of source duration. The resulting MP4 is a slideshow, not AI-generated cinematic video. User-level erasure deletes the local media directory; individual asset deletion, quotas, moderation, object storage, worker isolation and signed public hosting remain production rollout gates. Concurrent erasure/rendering is not coordinated.
+
+## Optional indexed memory and persistent graph
+
+PostgreSQL can create a vector(256) table with an HNSW cosine index using LC_PGVECTOR=true. Writes/deletes of newly ingested local memory vectors are in the same SQL transaction as the source object. Existing memories require backfill. Tenant-filtered nearest neighbors supplement the bounded local pool, and application scoring combines lexical, local vector and temporal signals. Approximate search can under-return filtered rows. Optional external embeddings remain in JSON and are scored in application memory, not this index.
+
+When Neo4j is configured, solo runs rebuild a tenant-hashed property graph snapshot from explicit profile/catalog/recalled-memory tags inside one write transaction. Cypher matches profile or memory → tag ← experience paths; group runs use only the local transient graph. Neo4j is a derived store, and erasure clears its snapshot. Cross-database erasure and concurrent updates are not atomic; coordinate these operationally. Provision uniqueness constraints and database privileges before scaling. No private Meta graph is accessed.
+
+## Recurring discovery and reference orchestration
+Explicit subscriptions are stored as owner objects. The worker compares next_due with the clock, atomically advances the due time, fetches a read-only provider response, validates it, rechecks subscription state and imports experiences. It records success/failure events; there is no automated messaging. No delivery guarantee or exact scheduling SLA is asserted. The Kubernetes example uses one API replica for local media and a separate discovery worker with external service configuration. CI and operational validation remain release gates.

@@ -9,6 +9,7 @@ class Store:
     def __init__(self, path=None):
         self.path = path or os.getenv("LC_DB","lifecanvas.db")
         self.dsn = None if path else os.getenv("LC_POSTGRES_DSN") or None
+        self.vector_enabled = bool(self.dsn and os.getenv("LC_PGVECTOR","").lower()=="true")
         with self.connect() as db:
             db.executescript("""
             CREATE TABLE IF NOT EXISTS objects(
@@ -24,6 +25,10 @@ class Store:
             CREATE TABLE IF NOT EXISTS event_log(
               owner TEXT NOT NULL,id TEXT PRIMARY KEY,kind TEXT NOT NULL,body TEXT NOT NULL,created REAL NOT NULL);
             """)
+            if self.vector_enabled:
+                db.execute("CREATE EXTENSION IF NOT EXISTS vector")
+                db.execute("CREATE TABLE IF NOT EXISTS memory_vectors(owner TEXT NOT NULL,id TEXT NOT NULL,embedding vector(256) NOT NULL,PRIMARY KEY(owner,id))")
+                db.execute("CREATE INDEX IF NOT EXISTS memory_vectors_hnsw ON memory_vectors USING hnsw (embedding vector_cosine_ops)")
     @contextmanager
     def connect(self):
         if self.dsn:
@@ -45,6 +50,8 @@ class Store:
         with self.connect() as db:
             db.execute("INSERT INTO objects VALUES(?,?,?,?) ON CONFLICT(owner,kind,id) DO UPDATE SET body=excluded.body",
                        (owner,kind,key,json.dumps(body)))
+            if self.vector_enabled and kind=="memory" and body.get("local_vector"):
+                db.execute("INSERT INTO memory_vectors VALUES(?,?,?::vector) ON CONFLICT(owner,id) DO UPDATE SET embedding=excluded.embedding",(owner,key,json.dumps(body["local_vector"])))
     def get(self,owner,kind,key):
         with self.connect() as db:
             row=db.execute("SELECT body FROM objects WHERE owner=? AND kind=? AND id=?",(owner,kind,key)).fetchone()
@@ -56,6 +63,7 @@ class Store:
     def delete(self,owner,kind,key):
         with self.connect() as db:
             db.execute("DELETE FROM objects WHERE owner=? AND kind=? AND id=?",(owner,kind,key))
+            if self.vector_enabled and kind=="memory": db.execute("DELETE FROM memory_vectors WHERE owner=? AND id=?",(owner,key))
     def audit(self,owner,event,ref):
         with self.connect() as db:
             db.execute("INSERT INTO audit VALUES(?,?,?,?)",(owner,event,ref,time.time()))
@@ -84,9 +92,25 @@ class Store:
             return bool(db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES(?,?)",(digest,time.time())).rowcount)
     def erase(self,owner):
         with self.connect() as db:
+            if self.vector_enabled: db.execute("DELETE FROM memory_vectors WHERE owner=?",(owner,))
             for table in ("objects","actions","audit","event_log"):
                 db.execute("DELETE FROM "+table+" WHERE owner=?",(owner,))
 
+    def memory_candidates(self,owner,query):
+        if not self.vector_enabled: return self.list(owner,"memory")
+        from .memory import feature_vector
+        with self.connect() as db:
+            # Top local vector neighbors plus the bounded lexical pool. Every query filters owner.
+            ids=db.execute("SELECT id FROM memory_vectors WHERE owner=? ORDER BY embedding <=> ?::vector LIMIT 100",(owner,json.dumps(feature_vector(query)))).fetchall()
+        merged={m["id"]:m for m in self.list(owner,"memory")}
+        for row in ids:
+            if row["id"] not in merged:
+                m=self.get(owner,"memory",row["id"])
+                if m: merged[m["id"]]=m
+        return list(merged.values())
+    def all_ids(self,owner,kind):
+        with self.connect() as db:
+            return [r["id"] for r in db.execute("SELECT id FROM objects WHERE owner=? AND kind=?",(owner,kind)).fetchall()]
     def cas(self,owner,kind,key,old,new):
         with self.connect() as db:
             return bool(db.execute("UPDATE objects SET body=? WHERE owner=? AND kind=? AND id=? AND body=?",
