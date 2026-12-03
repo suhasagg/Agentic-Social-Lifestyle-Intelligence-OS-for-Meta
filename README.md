@@ -3,6 +3,10 @@
 
 ![LifeCanvas architecture](docs/architecture.svg)
 
+![A personal operating system for everyday life](docs/graphics/01-product-vision.svg)
+
+The product concept connects intent, authorized personal context and shared constraints to a grounded itinerary, private media or an explicitly approved external action. The following diagrams distinguish repository functionality from platform-dependent integrations.
+
 LifeCanvas coordinates lifestyle discovery, shared interests, itineraries, private memories, creator drafts and approval-gated external execution. It demonstrates a real LangGraph runtime and working HTTP service, rather than a chatbot-only design. The catalog must be populated from legitimate sources. No private Meta social graph is assumed.
 
 ## Start locally
@@ -19,6 +23,10 @@ Open http://127.0.0.1:8000, enter the token and import experiences. API docs: /d
     pytest -q
 
 ## System design
+
+![Parallel agents, reducer fan-in and recovery](docs/graphics/03-agent-runtime.svg)
+
+
 
 ```mermaid
 flowchart TD
@@ -43,15 +51,19 @@ flowchart TD
     O --> K
 ```
 
-The API is the trust boundary. Every user request is authenticated using constant-time bearer token comparison. A request builds a read-only graph state from the owner's catalog and memory plus explicitly authorized participant interests. Parallel nodes use additive reducers for independent outputs; a list-form LangGraph edge is a barrier waiting for every discovery and intelligence branch. The planner performs bounded beam search for a feasible non-overlapping itinerary. The evaluator checks budget, time window, provenance and nonempty results. Recovery attempts one bounded fallback before returning explicit replan advice. The creator drafts a caption and shot list. Plans are persisted; external effects are never graph nodes.
+The API is the trust boundary. Every user request is authenticated using constant-time bearer token comparison. A request builds a read-only graph state from the owner's catalog and memory plus explicitly authorized participant interests. Parallel nodes use additive reducers for independent outputs; a list-form LangGraph edge is a barrier waiting for every discovery and intelligence branch. The planner performs bounded beam search for a feasible non-overlapping itinerary. The evaluator checks budget, time window, fixed inter-event buffer, provenance presence and nonempty results. Recovery attempts one bounded fallback before returning explicit replan advice. The creator drafts a caption and shot list. Plans are persisted; external effects are never graph nodes.
 
 ### Agents and responsibilities
 
+![Experience discovery and personalized ranking](docs/graphics/04-discovery-ranking.svg)
+
+
+
 | Agent | Implemented behavior | Scope |
 |---|---|---|
-| Supervisor | Normalize intent and combine interests; dispatch graph | Deterministic |
+| Supervisor | Normalize intent and combine interests; dispatch graph | Deterministic with optional validated model category routing |
 | Life twin | Interest context and memory count | Explicit feedback and optional external embeddings |
-| GraphRAG | Explicit preference → tag → experience traversal | Local graph traversal and ranking; no indexed graph DB |
+| GraphRAG | Explicit preference or memory → tag → experience traversal | Local traversal or optional Neo4j; optional pgvector memory retrieval |
 | Social compatibility | Compute shared interests | Mutual consent only |
 | Social negotiation | Explain shared constraints | Persisted ballots and constraint reconciliation; no calendar agents |
 | Opportunity | On-demand catalog discovery summary | Opt-in recurring read-only discovery worker |
@@ -62,7 +74,7 @@ The API is the trust boundary. Every user request is authenticated using constan
 | Immersive | Filter and score virtual experiences | Catalog; no Quest app |
 | Commerce | Filter and score commerce experiences | No checkout |
 | Budget | Enforce request currency and budget | Minor units, no FX |
-| Group planning | Beam search over eligible events | Per-person preference utility, no travel buffer |
+| Group planning | Beam search over eligible events | Per-person utility and configurable fixed travel buffer; no measured routing |
 | Evaluator | Validate constraints and provenance presence | No LLM judge |
 | Recovery | Suggest exclusions and replanning | Bounded fallback and user-triggered replan |
 | Creator | Caption and vertical storyboard | Optional configured model text draft |
@@ -73,6 +85,10 @@ The API is the trust boundary. Every user request is authenticated using constan
 | Trust | Tenant authentication, mutual consent and action approval | Single operator provider credentials |
 
 ### State and agent orchestration
+
+![Multi-objective itinerary planning](docs/graphics/05-itinerary-optimizer.svg)
+
+
 
 ```mermaid
 flowchart LR
@@ -89,9 +105,13 @@ flowchart LR
     G -->|Fail| I[Replan suggestion]
 ```
 
-State fields: request, profiles, catalog, memories, terms, candidates, insights, itinerary, evaluation, recovery and creator. Parallel nodes write only reducer-backed candidate/insight fields. The join writes itinerary and score. Candidate utility combines normalized relevance and average/minimum participant preference overlap. The beam retains 64 alternatives and examines up to 100 candidates; it is a bounded heuristic rather than globally optimal solver. All time comparisons are timezone-aware. Prices are integer minor units in the request currency. Source URLs are references, not independently verified evidence. Travel distance, opening hours and inventory must be verified separately before purchase.
+State fields: request, profiles, catalog, memories, terms, candidates, insights, itinerary, evaluation, recovery and creator. Parallel nodes write only reducer-backed candidate/insight fields. The join writes itinerary and score; the GraphRAG branch separately writes graph matches. Candidate utility combines normalized relevance and average/minimum participant preference overlap. The beam retains 64 alternatives and examines up to 100 candidates; it is a bounded heuristic rather than globally optimal solver. All time comparisons are timezone-aware. Prices are integer minor units in the request currency. Source URLs are references, not independently verified evidence. Travel distance, opening hours and inventory must be verified separately before purchase.
 
 ### Persistence and execution
+
+![Human approval and external action lifecycle](docs/graphics/06-action-lifecycle.svg)
+
+
 
 ```mermaid
 stateDiagram-v2
@@ -105,9 +125,13 @@ stateDiagram-v2
     completed --> publish_prepared: create separate publish intent
 ```
 
-SQLite WAL persists tenant objects, actions, audit events and webhook digests. The conditional update from pending to executing prevents concurrent approval replay. The booking adapter forwards an idempotency key. Meta mutations are not assumed idempotent; ambiguous delivery stays unknown and requires operator reconciliation. A crash can leave an executing action; reconcile manually before any new submission. The two-stage Reel flow creates a container then a separate publish intent. The container must report FINISHED before publishing. Preparation uses separate transactions; a crash between consume and proposal requires manual repair. Provider completion means a response was received, not that a booking is confirmed.
+SQLite WAL or PostgreSQL persists tenant objects, actions, audit events and webhook digests. The conditional update from pending to executing prevents concurrent approval replay. The booking adapter forwards an idempotency key. Meta mutations are not assumed idempotent; ambiguous delivery stays unknown and requires operator reconciliation. A crash can leave an executing action; reconcile manually before any new submission. The two-stage Reel flow creates a container then a separate publish intent. The container must report FINISHED before publishing. Preparation uses separate transactions; a crash between consume and proposal requires manual repair. Provider completion means a response was received, not that a booking is confirmed.
 
 ## Meta integration matrix
+
+![Meta ecosystem integration boundaries](docs/graphics/02-meta-ecosystem.svg)
+
+
 
 | Surface | Code in this repository | Required external work |
 |---|---|---|
@@ -168,17 +192,25 @@ Three tools: plan_experience, get_plan, request_booking. Local stdio only. The M
 
 ## Security / operational model
 
+![Privacy and trust boundaries](docs/graphics/15-security-privacy.svg)
+
+
+
 - Default-deny tenant access and external provider configuration; distinct per-user API tokens; single designated provider operator.
 - Explicit approval, durable state transitions, no silent provider retry, and audit records.
 - Mutual consent is evaluated at plan time; revocation prevents future reads but does not retroactively invalidate aggregate stored plans. Individual interests can be inferred from recommendations; use informed consent.
 - HMAC SHA-256 verifies Meta webhooks and deduplicates identical bodies. Receipts do not parse or trigger business actions.
 - No access tokens committed. Store production secrets in a secret manager. HTTPS reverse proxy, request-size enforcement, provider egress allowlisting and encrypted volume backups are required.
-- Rate limiting is process-local. SQLite requires one API replica; the PostgreSQL/Redis profile is available but has not been load-tested.
+- Rate limiting uses Redis when configured, otherwise process-local. SQLite requires one API replica; the PostgreSQL/Redis profile is available but has not been load-tested.
 - Token rotation, deletion workflow, retention enforcement, OIDC, distributed limiter, per-tenant provider OAuth, legal review, provider event processing, outbox/reconciliation worker and independent security testing remain rollout gates.
 - Shared account publishing is operator-only; operators must verify recipient consent, messaging windows and template eligibility. No automated outreach, private graph extraction or arbitrary tool execution.
 - External model drafts are untrusted text and cannot execute tools. Model use transfers caption content to the configured provider; obtain consent and review data terms.
 
 ### Deployment and reliability
+
+![Production-oriented deployment topology](docs/graphics/16-deployment-topology.svg)
+
+
 
 Docker runs as an unprivileged user, binds only localhost through Compose, and persists a dedicated volume. /health is liveness, /ready checks SQLite, /metrics exposes authenticated Prometheus counters. Use external TLS and a reverse proxy in deployment. CI compiles Python, runs tests and builds the image. No claim of live deployment or passed CI is made until verified. Dependencies use bounded version ranges, not a reproducible lockfile.
 
@@ -195,6 +227,20 @@ Docker runs as an unprivileged user, binds only localhost through Compose, and p
 | Model unavailable | HTTP 502/503, deterministic planner unaffected |
 
 ## Stateful intelligence upgrade (0.2)
+
+![Existing stateful memory overview](docs/memory.svg)
+
+![Hybrid memory retrieval and personalization](docs/graphics/07-memory-retrieval.svg)
+
+![GraphRAG: relationships that improve ranking](docs/graphics/08-graphrag.svg)
+
+![Life twin and explicit preference learning](docs/graphics/09-session-learning.svg)
+
+![Durable solo workflows and recovery](docs/graphics/10-checkpoint-resume.svg)
+
+![Consent-first group negotiation](docs/graphics/11-group-negotiation.svg)
+
+
 
 See [system design and agent contracts](docs/system-design.md) for detailed data flows and [memory architecture](docs/memory.svg).
 
@@ -223,9 +269,19 @@ PostgreSQL stores app state and checkpoint tables; Redis rate-limits via atomic 
 
 ### Private media and nostalgia studio
 
+![From private images to vertical memory videos](docs/graphics/13-nostalgia-media.svg)
+
+![Two-stage Reels publishing control flow](docs/graphics/14-reels-publishing.svg)
+
+
+
 The media service accepts explicitly consented JPEG/PNG/WebP uploads (raw request body, X-Media-Consent: yes), normalizes to JPEG and strips metadata. POST /v1/media/montage accepts {"image_ids":["owner-image-uuid"],"seconds_per_image":3,"consent":true}. FFmpeg renders a real 720×1280 H.264 MP4 from 1–12 authorized images. GET /v1/media lists assets, GET /v1/media/{id} streams a private asset. Local Docker includes FFmpeg. Native installs need FFmpeg on PATH. Generated media is not automatically published; authorized hosting is required for the Instagram Reels adapter.
 
 ### Recurring opportunity discovery and deployment
+
+![Recurring discovery without unsolicited actions](docs/graphics/12-opportunity-worker.svg)
+
+
 
 PUT /v1/watch accepts {city,query,interval_minutes,consent:true}; the worker polls due subscriptions using a durable CAS claim. Run python -m lifecanvas.worker against the same configured PostgreSQL database. GET /v1/watch inspects and DELETE /v1/watch cancels future scans. Discoveries and failures are stored as owner-scoped events; no notifications or bookings are automatically sent. A claimed failed scan waits until the next interval. Cancellation cannot retract an already in-flight provider request. The worker is a polling service, not Kafka or a durable broker.
 
@@ -233,4 +289,32 @@ PUT /v1/watch accepts {city,query,interval_minutes,consent:true}; the worker pol
 
 ## Implementation boundaries
 
-This is an executable, production-oriented reference implementation, not a fully deployed or audited production service. Live Meta features depend on credentials, permissions and use-case policy. Native device applications, private Meta social graph integration, Vibes rendering, native Muse adapter, live inventory without contracted providers, autonomous participant agents, multi-region infrastructure are **not implemented**. Solo checkpoints and failed-run resumption are implemented; shared group runs omit checkpoints to avoid retaining other participants' profile data. Hard crashes may leave running records requiring operator recovery. Memory deletion purges solo checkpoints but derived plans/session history may remain. The browser interface exposes a subset of the API; group consent is managed via API. Integration tests use a mocked provider rather than sending real messages or making real bookings. No affiliation with or endorsement by Meta is implied.
+![Validation and production release gates](docs/graphics/17-validation-matrix.svg)
+
+
+
+This is an executable, production-oriented reference implementation, not a fully deployed or audited production service. Live Meta features depend on credentials, permissions and use-case policy. Native device applications, private Meta social graph integration, Vibes rendering, native Muse adapter, live inventory without contracted providers, autonomous participant agents, multi-region infrastructure are **not implemented**. Solo checkpoints and failed-run resumption are implemented; shared group runs omit checkpoints to avoid retaining other participants' profile data. Hard crashes may leave running records requiring operator recovery. Memory deletion purges solo checkpoints but derived plans/session history may remain. The browser interface exposes a subset of the API; group consent and advanced memory/media features are managed via API. Integration tests use a mocked provider rather than sending real messages or making real bookings. No affiliation with or endorsement by Meta is implied.
+
+## Visual architecture index
+
+All graphics are original repository-local SVGs. They show the source-level implementation and explicitly marked integration or rollout boundaries, not evidence of live Meta access or passing CI.
+
+| Diagram | Purpose |
+|---|---|
+| [A personal operating system for everyday life](docs/graphics/01-product-vision.svg) | Independent reference application for Meta-oriented social, lifestyle and creator workflows. |
+| [Meta ecosystem integration boundaries](docs/graphics/02-meta-ecosystem.svg) | Separate implemented adapter code, configurable bridges and native platform work. |
+| [Parallel agents, reducer fan-in and recovery](docs/graphics/03-agent-runtime.svg) | LangGraph coordinates read-only planning; external effects remain outside the graph. |
+| [Experience discovery and personalized ranking](docs/graphics/04-discovery-ranking.svg) | The same validated catalog contract supports six specialized experience branches. |
+| [Multi-objective itinerary planning](docs/graphics/05-itinerary-optimizer.svg) | A bounded heuristic chooses compatible experiences while respecting hard constraints. |
+| [Human approval and external action lifecycle](docs/graphics/06-action-lifecycle.svg) | External writes require explicit approval by the configured executor identity. |
+| [Hybrid memory retrieval and personalization](docs/graphics/07-memory-retrieval.svg) | Rank owner-scoped memories using explicit context, vector similarity and temporal signals. |
+| [GraphRAG: relationships that improve ranking](docs/graphics/08-graphrag.svg) | Explicit preference and memory tags link to catalog experiences; no Meta private social graph. |
+| [Life twin and explicit preference learning](docs/graphics/09-session-learning.svg) | Feedback and memories influence future rankings without inventing user preferences. |
+| [Durable solo workflows and recovery](docs/graphics/10-checkpoint-resume.svg) | Owner-hashed thread identifiers and compare-and-swap protect failed-run resumption. |
+| [Consent-first group negotiation](docs/graphics/11-group-negotiation.svg) | Members submit their own ballots; the service does not invent acceptance or availability. |
+| [Recurring discovery without unsolicited actions](docs/graphics/12-opportunity-worker.svg) | An opt-in polling worker refreshes a contracted experience catalog. |
+| [From private images to vertical memory videos](docs/graphics/13-nostalgia-media.svg) | Actual local photo montage rendering, distinct from generative video synthesis. |
+| [Two-stage Reels publishing control flow](docs/graphics/14-reels-publishing.svg) | A private montage is not automatically exposed or posted to Instagram. |
+| [Privacy and trust boundaries](docs/graphics/15-security-privacy.svg) | Defense-in-depth controls present in the reference application; rollout gates remain explicit. |
+| [Production-oriented deployment topology](docs/graphics/16-deployment-topology.svg) | Reference Compose and Kubernetes configuration; no deployed cluster or SLA claimed. |
+| [Validation and production release gates](docs/graphics/17-validation-matrix.svg) | Test coverage is source-level; a passing release pipeline and external verification are required. |
