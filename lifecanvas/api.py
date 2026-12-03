@@ -329,3 +329,62 @@ def watch_status(user=Depends(owner),store=Depends(db)): return store.get(user,"
 @app.delete("/v1/watch")
 def watch_stop(user=Depends(owner),store=Depends(db)):
     store.delete(user,"watch","discovery");return {"enabled":False}
+
+# Explicitly consented Meta Model API calls. No automatic external media transfer.
+from .muse import MuseClient,MuseUnavailable,MuseProtocolError,enabled as muse_enabled,MODELS,IMAGE_MODEL,VOICE_MODEL
+class MuseTextRequest(BaseModel):
+    prompt:str=Field(min_length=1,max_length=2000)
+    consent:bool
+class MuseImageRequest(MuseTextRequest):
+    image_id:str|None=Field(default=None,max_length=80)
+def require_muse(consent):
+    if not consent: raise HTTPException(403,"Explicit Meta model data transfer consent required")
+    if not muse_enabled(): raise HTTPException(503,"Muse provider not enabled")
+def muse_error(exc):
+    if isinstance(exc,ValueError): return HTTPException(422,"Invalid model request or audio")
+    return HTTPException(502,"Muse provider unavailable or invalid result")
+def owner_image(store,user,key):
+    record=store.get(user,"media",key)
+    if not record or record["extension"]!="jpg": raise HTTPException(404,"Image not found")
+    path=asset_path(user,key,"jpg")
+    if not path.is_file(): raise HTTPException(404,"Image missing")
+    return path.read_bytes()
+@app.get("/v1/muse/status")
+def muse_status(user=Depends(owner)):
+    return {"enabled":muse_enabled(),"configured":bool(setting("MUSE_API_KEY")),"models":MODELS,"image":IMAGE_MODEL,"voice":VOICE_MODEL,"live_verified":False}
+@app.post("/v1/muse/plans/{key}/advice")
+def muse_advice(key:str,q:MuseTextRequest,user=Depends(owner),store=Depends(db)):
+    require_muse(q.consent)
+    p=store.get(user,"plan",key)
+    if not p: raise HTTPException(404,"Plan not found")
+    # Do not send profile, memory, other participants or private source notes.
+    items=[{k:e[k] for k in ("id","title","kind","starts","ends","price_minor","currency","source")} for e in p["itinerary"]]
+    try: return {"advice":MuseClient().plan_advice(q.prompt,items),"advisory_only":True,"plan_id":key}
+    except Exception as exc: raise muse_error(exc)
+@app.post("/v1/muse/images")
+def muse_image(q:MuseImageRequest,user=Depends(owner),store=Depends(db)):
+    require_muse(q.consent)
+    source=owner_image(store,user,q.image_id) if q.image_id else None
+    try:
+        data=MuseClient().image(q.prompt,source)
+        record=ingest_image(store,user,data)
+        record.update(generated=True,model=IMAGE_MODEL)
+        store.put(user,"media",record["id"],record)
+        return record
+    except Exception as exc: raise muse_error(exc)
+@app.post("/v1/muse/images/{key}/describe")
+def muse_describe(key:str,q:MuseTextRequest,user=Depends(owner),store=Depends(db)):
+    require_muse(q.consent);data=owner_image(store,user,key)
+    try: return {"description":MuseClient().describe(data,q.prompt),"stored":False}
+    except Exception as exc: raise muse_error(exc)
+@app.post("/v1/muse/voice/transcribe")
+async def muse_voice(request:Request,user=Depends(owner)):
+    require_muse(request.headers.get("X-Muse-Consent")=="yes")
+    payload=bytearray()
+    async for chunk in request.stream():
+        payload.extend(chunk)
+        if len(payload)>16*1024*1024: raise HTTPException(413,"Audio too large")
+    try:
+        import asyncio
+        return await asyncio.to_thread(lambda: MuseClient().transcribe(bytes(payload)))
+    except Exception as exc: raise muse_error(exc)

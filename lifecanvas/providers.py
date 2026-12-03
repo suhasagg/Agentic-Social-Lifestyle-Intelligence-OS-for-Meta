@@ -72,6 +72,10 @@ async def execute(action,key):
         raise ValueError("Unsupported action")
 
 async def model_draft(prompt):
+    from .muse import enabled,MuseClient
+    if enabled():
+        import asyncio
+        return await asyncio.to_thread(lambda: MuseClient().text('specialist','Draft creative text only. Do not claim actions or availability.',prompt))
     url,key,model=required("MODEL_BASE_URL","MODEL_API_KEY","MODEL_NAME")
     async with httpx.AsyncClient(timeout=30,follow_redirects=False) as c:
         r=await c.post(https(url).rstrip("/")+"/chat/completions",

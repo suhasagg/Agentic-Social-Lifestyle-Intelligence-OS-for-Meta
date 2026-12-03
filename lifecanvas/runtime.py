@@ -17,6 +17,10 @@ def saver(store):
         with SqliteSaver.from_conn_string(store.path) as s: yield s
 def thread_id(user,key): return hashlib.sha256(user.encode()).hexdigest()+":"+key
 def model_routes(intent):
+    from .muse import enabled,MuseClient,KINDS
+    if enabled():
+        try: return MuseClient().routes(intent)
+        except Exception: return KINDS
     kinds=["dining","entertainment","travel","social","immersive","commerce"]
     base,key,name=(setting(n) for n in ("MODEL_BASE_URL","MODEL_API_KEY","MODEL_NAME"))
     if not base.startswith("https://") or not key or not name: return kinds

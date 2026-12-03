@@ -139,8 +139,8 @@ SQLite WAL or PostgreSQL persists tenant objects, actions, audit events and webh
 | Instagram | Reels container creation and status-gated publishing | Professional account, approved permissions, hosted video |
 | WhatsApp | Approved template send adapter, disabled by default | Permitted business use case, approved template and recipient opt-in; no general-purpose assistant |
 | Messenger | Explicitly approved reply adapter | Eligible Page and valid messaging window; operator verifies eligibility |
-| Meta AI | Local stdio MCP exposes plan, lookup, pending booking | Meta connector enrollment and supported transport/auth bridge |
-| Muse | Configurable OpenAI-compatible text endpoint | Verify actual Meta Model API protocol and approved access; no native Muse SDK implementation |
+| Meta AI | Local stdio MCP plus separate authenticated stateless HTTP connector | Connector enrollment, approved auth and deployment |
+| Muse | Dedicated Meta Model API provider: Wonder, Spark, Ember, Image and Voice Transcribe | API key, eligible project and live sandbox verification |
 | Vibes | Creator storyboard and caption | No direct Vibes publishing API implemented |
 | Ray-Ban Meta | Consent-based capture REST endpoint | Device access toolkit/client integration; no native glasses app |
 | Meta Quest | Immersive experience catalog category | Native XR client not implemented |
@@ -287,13 +287,23 @@ PUT /v1/watch accepts {city,query,interval_minutes,consent:true}; the worker pol
 
 [Reference Kubernetes manifests](deploy/kubernetes.yaml) include API and discovery-worker workloads, private media PVC, probes and resource requests/limits. Supply a tested image, external database services, a Kubernetes Secret and TLS ingress. The manifest is not a deployed cluster. Run python -m evals.memory_benchmark for a tiny deterministic smoke evaluation; it is not a measured production-quality benchmark.
 
+## Meta Muse Model API integration
+
+![Muse model routing and connector architecture](docs/graphics/18-muse-integration.svg)
+
+LifeCanvas includes a dedicated first-party Meta Model API client, rather than requiring a generic proxy. Enable it by setting LC_MODEL_PROVIDER=muse and MUSE_API_KEY. Default models are Wonder 1.0 (advisory planning tool loop), Spark 1.3 (creator drafts and image understanding) and Ember 1.0 (category routing). Model IDs are operator-configurable within the supported allowlist. Muse Wonder Full is exclusive to Muse Code and is not an API model. The deterministic plan evaluator and approval controls remain authoritative.
+
+New endpoints: GET /v1/muse/status, POST /v1/muse/plans/{id}/advice, POST /v1/muse/images, POST /v1/muse/images/{id}/describe, POST /v1/muse/voice/transcribe. Explicit consent is required for new direct external model calls. For existing plan routing set model_routing=true; creator draft requests send the caption to the selected provider. Muse Image supports generation and owner-image editing; generated assets remain private. Voice accepts mono PCM16 WAV at 16 or 24 kHz, up to five minutes and 16 MiB. Transcription returns text for review, not automatic execution.
+
+Remote MCP uses a distinct connector token per owner and exposes only catalog and itinerary proposal tools, with private memory and external actions disabled. See [Muse integration guide](docs/muse.md) for configuration, architecture, endpoints, and verification boundaries.
+
 ## Implementation boundaries
 
 ![Validation and production release gates](docs/graphics/17-validation-matrix.svg)
 
 
 
-This is an executable, production-oriented reference implementation, not a fully deployed or audited production service. Live Meta features depend on credentials, permissions and use-case policy. Native device applications, private Meta social graph integration, Vibes rendering, native Muse adapter, live inventory without contracted providers, autonomous participant agents, multi-region infrastructure are **not implemented**. Solo checkpoints and failed-run resumption are implemented; shared group runs omit checkpoints to avoid retaining other participants' profile data. Hard crashes may leave running records requiring operator recovery. Memory deletion purges solo checkpoints but derived plans/session history may remain. The browser interface exposes a subset of the API; group consent and advanced memory/media features are managed via API. Integration tests use a mocked provider rather than sending real messages or making real bookings. No affiliation with or endorsement by Meta is implied.
+This is an executable, production-oriented reference implementation, not a fully deployed or audited production service. Live Meta features depend on credentials, permissions and use-case policy. Native device applications, private Meta social graph integration, Vibes rendering, live inventory without contracted providers, autonomous participant agents, multi-region infrastructure are **not implemented**. Solo checkpoints and failed-run resumption are implemented; shared group runs omit checkpoints to avoid retaining other participants' profile data. Hard crashes may leave running records requiring operator recovery. Memory deletion purges solo checkpoints but derived plans/session history may remain. The browser interface exposes a subset of the API; group consent and advanced memory/media features are managed via API. Integration tests use a mocked provider rather than sending real messages or making real bookings. No affiliation with or endorsement by Meta is implied.
 
 ## Visual architecture index
 
