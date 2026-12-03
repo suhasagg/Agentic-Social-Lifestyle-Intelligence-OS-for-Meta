@@ -388,3 +388,61 @@ async def muse_voice(request:Request,user=Depends(owner)):
         import asyncio
         return await asyncio.to_thread(lambda: MuseClient().transcribe(bytes(payload)))
     except Exception as exc: raise muse_error(exc)
+
+# Official Vibes product handoff; no private endpoints or automated account actions.
+from .vibes import BriefRequest,brief as vibes_brief,import_video as vibes_import,VIBES_URL
+@app.get("/v1/vibes/status")
+def vibes_status(user=Depends(owner)):
+    return {"mode":"manual_handoff","official_url":VIBES_URL,"native_api_available":False,"published":False}
+@app.post("/v1/vibes/briefs")
+def create_vibes_brief(q:BriefRequest,user=Depends(owner),store=Depends(db)):
+    try:return vibes_brief(store,user,q)
+    except PermissionError:raise HTTPException(403,"Consent required")
+    except KeyError:raise HTTPException(404,"Owner plan or image not found")
+@app.get("/v1/vibes/briefs/{key}")
+def get_vibes_brief(key:str,user=Depends(owner),store=Depends(db)):
+    record=store.get(user,"vibes_brief",key)
+    if not record:raise HTTPException(404,"Brief not found")
+    return record
+@app.post("/v1/vibes/import")
+async def import_vibes(request:Request,brief_id:str|None=None,user=Depends(owner),store=Depends(db)):
+    if request.headers.get("X-Media-Consent")!="yes":raise HTTPException(403,"Media rights and consent required")
+    payload=bytearray()
+    async for chunk in request.stream():
+        payload.extend(chunk)
+        if len(payload)>40*1024*1024:raise HTTPException(413,"Video too large")
+    try:
+        import asyncio
+        return await asyncio.to_thread(vibes_import,store,user,bytes(payload),brief_id)
+    except KeyError:raise HTTPException(404,"Brief not found")
+    except Exception:raise HTTPException(422,"Unsupported or invalid video")
+
+@app.post("/v1/wearables/photos")
+async def wearable_photo(request:Request,user=Depends(owner),store=Depends(db)):
+    # Device origin is caller-declared, not hardware attested.
+    if request.headers.get("X-Media-Consent")!="yes":raise HTTPException(403,"Explicit capture upload consent required")
+    payload=bytearray()
+    async for chunk in request.stream():
+        payload.extend(chunk)
+        if len(payload)>10*1024*1024:raise HTTPException(413,"Image too large")
+    try:record=ingest_image(store,user,bytes(payload))
+    except ValueError:raise HTTPException(422,"Invalid photo")
+    record.update(source="wearable_client",source_verified=False)
+    store.put(user,"media",record["id"],record)
+    store.emit(user,"wearable.photo_saved",{"id":record["id"]})
+    return record
+
+class WearableMemory(BaseModel):
+    title:str=Field(min_length=1,max_length=160)
+    note:str=Field(min_length=1,max_length=4000)
+    tags:list[str]=Field(default_factory=list,max_length=20)
+    consent:bool
+@app.post("/v1/wearables/photos/{key}/remember")
+def wearable_remember(key:str,q:WearableMemory,user=Depends(owner),store=Depends(db)):
+    if not q.consent:raise HTTPException(403,"Memory consent required")
+    record=store.get(user,"media",key)
+    if not record or record.get("source")!="wearable_client":raise HTTPException(404,"Wearable photo not found")
+    mid=str(uuid.uuid4())
+    m=enrich({"id":mid,"title":q.title,"note":q.note,"tags":q.tags,"category":"multimodal","media_id":key})
+    store.put(user,"memory",mid,m);store.delete(user,"memory_summary","consolidated")
+    return {"id":mid,"media_id":key}

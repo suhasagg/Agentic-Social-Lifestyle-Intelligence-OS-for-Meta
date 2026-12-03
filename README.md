@@ -141,8 +141,8 @@ SQLite WAL or PostgreSQL persists tenant objects, actions, audit events and webh
 | Messenger | Explicitly approved reply adapter | Eligible Page and valid messaging window; operator verifies eligibility |
 | Meta AI | Local stdio MCP plus separate authenticated stateless HTTP connector | Connector enrollment, approved auth and deployment |
 | Muse | Dedicated Meta Model API provider: Wonder, Spark, Ember, Image and Voice Transcribe | API key, eligible project and live sandbox verification |
-| Vibes | Creator storyboard and caption | No direct Vibes publishing API implemented |
-| Ray-Ban Meta | Consent-based capture REST endpoint | Device access toolkit/client integration; no native glasses app |
+| Vibes | Creative brief, official studio handoff and private video import | Manual creation/export; no public direct Vibes API located |
+| Ray-Ban Meta | Native Android DAT 1.1.0 companion, consented capture, upload, Muse and memory | Android build, app registration and device testing required |
 | Meta Quest | Immersive experience catalog category | Native XR client not implemented |
 | Meta social graph | Mutual-consent LifeCanvas profile graph | No access to Meta private friend graph or private user history |
 
@@ -297,13 +297,23 @@ New endpoints: GET /v1/muse/status, POST /v1/muse/plans/{id}/advice, POST /v1/mu
 
 Remote MCP uses a distinct connector token per owner and exposes only catalog and itinerary proposal tools, with private memory and external actions disabled. See [Muse integration guide](docs/muse.md) for configuration, architecture, endpoints, and verification boundaries.
 
+## Native Android wearable companion and Vibes workflow
+
+![Native Meta wearable architecture](docs/graphics/19-wearables-native.svg)
+
+The [Android companion](mobile/android/README.md) integrates official DAT 1.1.0 core/camera SDKs: registration, Bluetooth/device permission requests, session and camera lifecycle, foreground still capture, image review, explicit upload, optional Muse image understanding, memory storage and Android share chooser. It uses HTTPS and owner authentication. Hardware and Android compilation are not verified.
+
+![Vibes creation handoff](docs/graphics/20-vibes-handoff.svg)
+
+The Vibes studio workflow prepares a brief, opens the official Vibes product, and privately imports user-exported MP4 after validation and normalization. No documented public direct Vibes API was found, so user interaction is required. See [wearables and Vibes design and API contracts](docs/wearables-vibes.md). No private endpoints or automated Vibes account actions are used.
+
 ## Implementation boundaries
 
 ![Validation and production release gates](docs/graphics/17-validation-matrix.svg)
 
 
 
-This is an executable, production-oriented reference implementation, not a fully deployed or audited production service. Live Meta features depend on credentials, permissions and use-case policy. Native device applications, private Meta social graph integration, Vibes rendering, live inventory without contracted providers, autonomous participant agents, multi-region infrastructure are **not implemented**. Solo checkpoints and failed-run resumption are implemented; shared group runs omit checkpoints to avoid retaining other participants' profile data. Hard crashes may leave running records requiring operator recovery. Memory deletion purges solo checkpoints but derived plans/session history may remain. The browser interface exposes a subset of the API; group consent and advanced memory/media features are managed via API. Integration tests use a mocked provider rather than sending real messages or making real bookings. No affiliation with or endorsement by Meta is implied.
+This is an executable, production-oriented reference implementation, not a fully deployed or audited production service. Live Meta features depend on credentials, permissions and use-case policy. Native iOS/display clients, private Meta social graph integration, direct Vibes generation/publishing API, live inventory without contracted providers, autonomous participant agents, multi-region infrastructure are **not implemented**. Solo checkpoints and failed-run resumption are implemented; shared group runs omit checkpoints to avoid retaining other participants' profile data. Hard crashes may leave running records requiring operator recovery. Memory deletion purges solo checkpoints but derived plans/session history may remain. The browser interface exposes a subset of the API; group consent and advanced memory/media features are managed via API. Integration tests use a mocked provider rather than sending real messages or making real bookings. No affiliation with or endorsement by Meta is implied.
 
 ## Visual architecture index
 

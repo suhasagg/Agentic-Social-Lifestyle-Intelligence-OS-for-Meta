@@ -17,3 +17,8 @@ bind("status",()=>req("GET","/v1/actions/"+encodeURIComponent(value("action-id")
 bind("approve",async()=>{const key=encodeURIComponent(value("action-id"));const a=await req("GET","/v1/actions/"+key);if(a.state==="pending"&&confirm("Approve this external action?\n"+JSON.stringify(a.body,null,2)))await req("POST","/v1/actions/"+key+"/approve")});
 bind("reject",()=>req("POST","/v1/actions/"+encodeURIComponent(value("action-id"))+"/reject"));
 bind("publish",async()=>{const a=await req("POST","/v1/actions/"+encodeURIComponent(value("action-id"))+"/prepare-publish");$("action-id").value=a.id});
+
+let vibesBrief=null;
+bind("vibes-create",async()=>{vibesBrief=await req("POST","/v1/vibes/briefs",{prompt:value("vibes-prompt"),style:value("vibes-style"),plan_id:value("vibes-plan")||null,consent:$("vibes-consent").checked})});
+bind("vibes-copy",async()=>{if(!vibesBrief)throw Error("Prepare a brief first");await navigator.clipboard.writeText(vibesBrief.prompt);$("output").textContent="Creative prompt copied. Paste into official Vibes studio."});
+bind("vibes-import",async()=>{const file=$("vibes-file").files[0];if(!file||!$("vibes-consent").checked)throw Error("Select an authorized MP4 and confirm consent");if(file.size>40*1024*1024)throw Error("File exceeds 40 MiB");const path="/v1/vibes/import"+(vibesBrief?"?brief_id="+encodeURIComponent(vibesBrief.id):"");const r=await fetch(path,{method:"POST",headers:{"Authorization":"Bearer "+value("token"),"X-Media-Consent":"yes","Content-Type":"video/mp4"},body:file});const d=await r.json();$("output").textContent=JSON.stringify(d,null,2);if(!r.ok)throw Error("HTTP "+r.status)});

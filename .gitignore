@@ -7,3 +7,8 @@ __pycache__/
 .coverage
 
 media/
+
+mobile/android/local.properties
+mobile/android/.gradle/
+mobile/android/**/build/
+mobile/android/.idea/
