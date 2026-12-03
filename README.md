@@ -99,7 +99,7 @@ stateDiagram-v2
     pending --> rejected
     pending --> executing: explicit approval and atomic claim
     executing --> completed: provider returned response
-    executing --> blocked: configuration or validation
+    executing --> blocked: missing configuration
     executing --> unknown: ambiguous provider failure
     executing --> pending: Reel container not ready
     completed --> publish_prepared: create separate publish intent

@@ -138,8 +138,8 @@ async def approve(key:str,user=Depends(owner),store=Depends(db)):
     if not store.transition(user,key,"pending","executing"): raise HTTPException(409,"Already claimed or terminal")
     try:
         result=await execute(a["body"],key)
-    except (Disabled,ValueError):
-        store.transition(user,key,"executing","blocked",{"reason":"Configuration or validation failure"})
+    except Disabled:
+        store.transition(user,key,"executing","blocked",{"reason":"Provider configuration missing"})
     except PendingMedia:
         store.transition(user,key,"executing","pending",{"reason":"Media not ready; approve again later"})
     except Exception:
