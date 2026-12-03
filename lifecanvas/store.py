@@ -1,0 +1,79 @@
+import json
+import os
+import sqlite3
+import time
+import uuid
+from contextlib import contextmanager
+
+class Store:
+    def __init__(self, path=None):
+        self.path = path or os.getenv("LC_DB","lifecanvas.db")
+        with self.connect() as db:
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS objects(
+              owner TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
+              body TEXT NOT NULL, PRIMARY KEY(owner,kind,id));
+            CREATE TABLE IF NOT EXISTS actions(
+              owner TEXT NOT NULL,id TEXT PRIMARY KEY,body TEXT NOT NULL,
+              state TEXT NOT NULL, result TEXT, created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS audit(
+              owner TEXT NOT NULL,event TEXT NOT NULL,ref TEXT NOT NULL,at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS webhook_receipts(
+              digest TEXT PRIMARY KEY, received REAL NOT NULL);
+            """)
+    @contextmanager
+    def connect(self):
+        db=sqlite3.connect(self.path,timeout=10)
+        db.row_factory=sqlite3.Row
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA busy_timeout=10000")
+            with db:
+                yield db
+        finally:
+            db.close()
+    def put(self,owner,kind,key,body):
+        with self.connect() as db:
+            db.execute("INSERT INTO objects VALUES(?,?,?,?) ON CONFLICT(owner,kind,id) DO UPDATE SET body=excluded.body",
+                       (owner,kind,key,json.dumps(body)))
+    def get(self,owner,kind,key):
+        with self.connect() as db:
+            row=db.execute("SELECT body FROM objects WHERE owner=? AND kind=? AND id=?",(owner,kind,key)).fetchone()
+        return json.loads(row["body"]) if row else None
+    def list(self,owner,kind):
+        with self.connect() as db:
+            rows=db.execute("SELECT body FROM objects WHERE owner=? AND kind=? ORDER BY id LIMIT 1000",(owner,kind)).fetchall()
+        return [json.loads(r["body"]) for r in rows]
+    def delete(self,owner,kind,key):
+        with self.connect() as db:
+            db.execute("DELETE FROM objects WHERE owner=? AND kind=? AND id=?",(owner,kind,key))
+    def audit(self,owner,event,ref):
+        with self.connect() as db:
+            db.execute("INSERT INTO audit VALUES(?,?,?,?)",(owner,event,ref,time.time()))
+    def propose(self,owner,body):
+        key=str(uuid.uuid4())
+        with self.connect() as db:
+            db.execute("INSERT INTO actions VALUES(?,?,?,'pending',NULL,?)",
+                       (owner,key,json.dumps(body),time.time()))
+            db.execute("INSERT INTO audit VALUES(?,?,?,?)",(owner,"proposed",key,time.time()))
+        return key
+    def action(self,owner,key):
+        with self.connect() as db:
+            row=db.execute("SELECT * FROM actions WHERE owner=? AND id=?",(owner,key)).fetchone()
+        if not row: return None
+        return {"id":key,"body":json.loads(row["body"]),"state":row["state"],
+                "result":json.loads(row["result"]) if row["result"] else None}
+    def transition(self,owner,key,old,new,result=None):
+        with self.connect() as db:
+            updated=db.execute("UPDATE actions SET state=?,result=? WHERE owner=? AND id=? AND state=?",
+              (new,json.dumps(result) if result is not None else None,owner,key,old)).rowcount
+            if updated:
+                db.execute("INSERT INTO audit VALUES(?,?,?,?)",(owner,new,key,time.time()))
+        return bool(updated)
+    def receipt(self,digest):
+        with self.connect() as db:
+            return bool(db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES(?,?)",(digest,time.time())).rowcount)
+    def erase(self,owner):
+        with self.connect() as db:
+            for table in ("objects","actions","audit"):
+                db.execute("DELETE FROM "+table+" WHERE owner=?",(owner,))

@@ -1,0 +1,199 @@
+# LifeCanvas OS for Meta
+**Agentic Social & Lifestyle Intelligence OS** · Independent reference implementation, not an official Meta product.
+
+![LifeCanvas architecture](docs/architecture.svg)
+
+LifeCanvas coordinates lifestyle discovery, shared interests, itineraries, private memories, creator drafts and approval-gated external execution. It demonstrates a real LangGraph runtime and working HTTP service, rather than a chatbot-only design. The catalog must be populated from legitimate sources. No private Meta social graph is assumed.
+
+## Start locally
+
+Python 3.11+ or Docker. Copy .env.example to .env, set LC_TOKENS to a JSON mapping of user IDs to unique high-entropy secrets and set LC_EXECUTOR_USER to the designated operator if external execution is needed. Set META_ALLOWED_RECIPIENTS to comma-separated approved IDs only if messaging is enabled. For Docker:
+
+    docker compose up --build
+
+Open http://127.0.0.1:8000, enter the token and import experiences. API docs: /docs. For native Python, export the environment variables directly (the application does not automatically load .env):
+
+    python -m venv .venv
+    pip install -e '.[test]'
+    uvicorn lifecanvas.api:app --host 127.0.0.1 --port 8000
+    pytest -q
+
+## System design
+
+```mermaid
+flowchart TD
+    A[Web UI or local MCP] --> B[Authenticated API]
+    B --> C[Supervisor]
+    C --> D[Parallel discovery]
+    C --> E[Graph traversal and life twin]
+    C --> F[Social and budget agents]
+    D --> G[Group planning join]
+    E --> G
+    F --> G
+    G --> H[Evaluator]
+    H --> I[Recovery advice]
+    I --> J[Creator and nostalgia]
+    J --> K[(Tenant state)]
+    B --> L[Pending action]
+    L --> M{Human approval}
+    M -->|Approve| N[Atomic claim]
+    M -->|Reject| K
+    N --> O[Provider adapter]
+    O --> P[Meta Graph API or booking]
+    O --> K
+```
+
+The API is the trust boundary. Every user request is authenticated using constant-time bearer token comparison. A request builds a read-only graph state from the owner's catalog and memory plus explicitly authorized participant interests. Parallel nodes use additive reducers for independent outputs; a list-form LangGraph edge is a barrier waiting for every discovery and intelligence branch. The planner performs bounded beam search for a feasible non-overlapping itinerary. The evaluator checks budget, time window, provenance and nonempty results. Recovery returns an explicit replan suggestion, never fabricates missing options. The creator drafts a caption and shot list. Plans are persisted; external effects are never graph nodes.
+
+### Agents and responsibilities
+
+| Agent | Implemented behavior | Scope |
+|---|---|---|
+| Supervisor | Normalize intent and combine interests; dispatch graph | Deterministic |
+| Life twin | Interest context and memory count | No learned embedding model |
+| GraphRAG | Explicit preference → tag → experience traversal | Local graph retrieval; no vector DB or generative graph QA |
+| Social compatibility | Compute shared interests | Mutual consent only |
+| Social negotiation | Explain shared constraints | No independent calendar or agent-to-agent negotiation |
+| Opportunity | On-demand catalog discovery summary | No autonomous scheduled scans |
+| Dining | Filter and score restaurants | Catalog |
+| Entertainment | Filter and score events | Catalog |
+| Travel | Filter and score travel experiences | No routing or live inventory |
+| Social | Filter and score social experiences | Catalog |
+| Immersive | Filter and score virtual experiences | Catalog; no Quest app |
+| Commerce | Filter and score commerce experiences | No checkout |
+| Budget | Enforce request currency and budget | Minor units, no FX |
+| Group planning | Beam search over eligible events | Per-person preference utility, no travel buffer |
+| Evaluator | Validate constraints and provenance presence | No LLM judge |
+| Recovery | Suggest exclusions and replanning | User-triggered |
+| Creator | Caption and vertical storyboard | Optional configured model text draft |
+| Reels | Draft storyboards and approved video container workflow | User supplies hosted video |
+| Nostalgia | Private memory retrieval and titles | No automated photo/video montage |
+| Wearable | Consent-gated context capture endpoint | Client bridge required |
+| Booking | Identify eligible experiences and create pending action | Contracted provider required |
+| Trust | Tenant authentication, mutual consent and action approval | Single operator provider credentials |
+
+### State and agent orchestration
+
+```mermaid
+flowchart LR
+    S[Request and authorized profiles] --> A[Supervisor terms]
+    A --> B[Parallel catalog filters]
+    A --> C[Interest graph paths]
+    A --> D[Social compatibility and budget]
+    B --> E[Reducers and barrier]
+    C --> E
+    D --> E
+    E --> F[Beam search]
+    F --> G{Evaluation}
+    G -->|Pass| H[Itinerary and storyboard]
+    G -->|Fail| I[Replan suggestion]
+```
+
+State fields: request, profiles, catalog, memories, terms, candidates, insights, itinerary, evaluation, recovery and creator. Parallel nodes write only reducer-backed candidate/insight fields. The join writes itinerary and score. Candidate utility combines normalized relevance and average/minimum participant preference overlap. The beam retains 64 alternatives and examines up to 100 candidates; it is a bounded heuristic rather than globally optimal solver. All time comparisons are timezone-aware. Prices are integer minor units in the request currency. Source URLs are references, not independently verified evidence. Travel distance, opening hours and inventory must be verified separately before purchase.
+
+### Persistence and execution
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending
+    pending --> rejected
+    pending --> executing: explicit approval and atomic claim
+    executing --> completed: provider returned response
+    executing --> blocked: configuration or validation
+    executing --> unknown: ambiguous provider failure
+    executing --> pending: Reel container not ready
+    completed --> publish_prepared: create separate publish intent
+```
+
+SQLite WAL persists tenant objects, actions, audit events and webhook digests. The conditional update from pending to executing prevents concurrent approval replay. The booking adapter forwards an idempotency key. Meta mutations are not assumed idempotent; ambiguous delivery stays unknown and requires operator reconciliation. A crash can leave an executing action; reconcile manually before any new submission. The two-stage Reel flow creates a container then a separate publish intent. The container must report FINISHED before publishing. Preparation uses separate transactions; a crash between consume and proposal requires manual repair. Provider completion means a response was received, not that a booking is confirmed.
+
+## Meta integration matrix
+
+| Surface | Code in this repository | Required external work |
+|---|---|---|
+| Facebook | Page feed post adapter | Authorized Page token, app review, applicable permissions; no private feed/friend scraping |
+| Instagram | Reels container creation and status-gated publishing | Professional account, approved permissions, hosted video |
+| WhatsApp | Approved template send adapter, disabled by default | Permitted business use case, approved template and recipient opt-in; no general-purpose assistant |
+| Messenger | Explicitly approved reply adapter | Eligible Page and valid messaging window; operator verifies eligibility |
+| Meta AI | Local stdio MCP exposes plan, lookup, pending booking | Meta connector enrollment and supported transport/auth bridge |
+| Muse | Configurable OpenAI-compatible text endpoint | Verify actual Meta Model API protocol and approved access; no native Muse SDK implementation |
+| Vibes | Creator storyboard and caption | No direct Vibes publishing API implemented |
+| Ray-Ban Meta | Consent-based capture REST endpoint | Device access toolkit/client integration; no native glasses app |
+| Meta Quest | Immersive experience catalog category | Native XR client not implemented |
+| Meta social graph | Mutual-consent LifeCanvas profile graph | No access to Meta private friend graph or private user history |
+
+Official references: [Meta developer documentation](https://developers.facebook.com/docs/), [WhatsApp Business Platform](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview), [LangGraph StateGraph](https://reference.langchain.com/python/langgraph/graph/state/StateGraph). Configure the Graph API version supported by your approved application rather than assuming a version. Provider compatibility and permissions must be validated in a sandbox before production use.
+
+## API walkthrough
+
+All /v1 routes require Authorization: Bearer TOKEN. /docs includes schemas and interactive requests. Dates must include offsets. Prices are minor currency units.
+
+1. PUT /v1/profile — interests, city, currency and sharing preference.
+2. PUT /v1/catalog — create or replace a trusted experience record. Example payload:
+
+```json
+{
+  "id": "cinema-01",
+  "title": "Example cinema screening",
+  "kind": "entertainment",
+  "city": "Delhi",
+  "tags": ["movies", "cinema"],
+  "starts": "2030-01-01T18:00:00+05:30",
+  "ends": "2030-01-01T20:00:00+05:30",
+  "price_minor": 80000,
+  "currency": "INR",
+  "source": "https://example.com/placeholder",
+  "bookable": false
+}
+```
+
+This is a synthetic example, not a real listing. 80000 minor units equals INR 800.
+3. POST /v1/plans — intent, city, starts, ends, budget_minor, currency and optional members/excluded_ids. Example:
+
+```json
+{"intent":"movies and dinner","city":"Delhi","starts":"2030-01-01T17:00:00+05:30","ends":"2030-01-01T23:00:00+05:30","budget_minor":250000,"currency":"INR","members":[]}
+```
+
+4. PUT /v1/consent/{other} — each participant grants access in both directions; target must enable sharing. DELETE revokes future retrieval. No individual member's raw profile is returned.
+5. POST /v1/memory — private title, note, optional media URL. GET lists records, DELETE removes individual records. POST /v1/capture requires explicit consent.
+6. POST /v1/creator/{plan_id} — optional configured text generation; sends plan caption to configured external model. No automatic publication.
+7. POST /v1/actions — create booking, facebook_post, instagram_reel, whatsapp_template or messenger_reply proposal. GET /v1/actions/{id} inspects exact payload; POST /approve or /reject decides. Only LC_EXECUTOR_USER can execute against shared service credentials. For Reels, POST /prepare-publish on a completed container action and approve the new action after processing.
+8. DELETE /v1/me — deletes local owner objects, actions and audit rows; provider data and backups require their own deletion processes.
+
+### MCP
+
+    LC_MCP_TOKEN=your-token LC_API_URL=http://127.0.0.1:8000 python -m lifecanvas.mcp_server
+
+Three tools: plan_experience, get_plan, request_booking. Local stdio only. The MCP tool cannot approve actions; its token is still a general API credential, so configure a non-executor user for untrusted agent environments. Do not advertise a public MCP server without OAuth, transport security and capability scoping.
+
+## Security / operational model
+
+- Default-deny tenant access and external provider configuration; distinct per-user API tokens; single designated provider operator.
+- Explicit approval, durable state transitions, no silent provider retry, and audit records.
+- Mutual consent is evaluated at plan time; revocation prevents future reads but does not retroactively invalidate aggregate stored plans. Individual interests can be inferred from recommendations; use informed consent.
+- HMAC SHA-256 verifies Meta webhooks and deduplicates identical bodies. Receipts do not parse or trigger business actions.
+- No access tokens committed. Store production secrets in a secret manager. HTTPS reverse proxy, request-size enforcement, provider egress allowlisting and encrypted volume backups are required.
+- Rate limiting is process-local. Run one API replica with a persistent volume; do not horizontally scale SQLite or the local limiter.
+- Token rotation, deletion workflow, retention enforcement, OIDC, distributed limiter, per-tenant provider OAuth, legal review, provider event processing, outbox/reconciliation worker and independent security testing remain rollout gates.
+- Shared account publishing is operator-only; operators must verify recipient consent, messaging windows and template eligibility. No automated outreach, private graph extraction or arbitrary tool execution.
+- External model drafts are untrusted text and cannot execute tools. Model use transfers caption content to the configured provider; obtain consent and review data terms.
+
+### Deployment and reliability
+
+Docker runs as an unprivileged user, binds only localhost through Compose, and persists a dedicated volume. /health is liveness, /ready checks SQLite, /metrics exposes authenticated Prometheus counters. Use external TLS and a reverse proxy in deployment. CI compiles Python, runs tests and builds the image. No claim of live deployment or passed CI is made until verified. Dependencies use bounded version ranges, not a reproducible lockfile.
+
+| Failure | Behavior |
+|---|---|
+| No suitable experience | Empty plan and failed nonempty check |
+| Missing participant consent | HTTP 403 |
+| Missing provider credentials | Blocked action |
+| Provider timeout or unclear response | Unknown; manual reconciliation |
+| Duplicate approval | HTTP 409 |
+| Video processing | Pending until finished |
+| Invalid webhook signature | HTTP 403 |
+| Invalid token | HTTP 401 |
+| Model unavailable | HTTP 502/503, deterministic planner unaffected |
+
+## Implementation boundaries
+
+This is an executable, production-oriented reference implementation, not a fully deployed or audited production service. Live Meta features depend on credentials, permissions and use-case policy. Native device applications, private social graph integration, Vibes rendering, a dedicated Muse adapter, real-time discovery/booking inventory, autonomous participant negotiation, full vector/hybrid GraphRAG, durable graph checkpoints and large-scale distributed infrastructure are **not implemented**. The browser interface exposes a subset of the API; group consent is managed via API. Integration tests use a mocked provider rather than sending real messages or making real bookings. No affiliation with or endorsement by Meta is implied.

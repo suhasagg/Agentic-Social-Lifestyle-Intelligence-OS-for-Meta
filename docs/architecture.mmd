@@ -1,0 +1,30 @@
+flowchart TB
+  subgraph Channels
+    UI[LifeCanvas web UI]
+    MCP[Local MCP client]
+    SDK[Consented capture client]
+  end
+  UI --> API[FastAPI auth and rate limit]
+  MCP --> API
+  SDK --> API
+  API --> S[Supervisor]
+  S --> D[Six discovery agents]
+  S --> G[Graph traversal and life twin]
+  S --> N[Social and budget agents]
+  D --> J[Group planner barrier]
+  G --> J
+  N --> J
+  J --> E[Evaluator]
+  E --> R[Recovery advice]
+  R --> C[Creator and memories]
+  C --> DB[(SQLite tenant state)]
+  API --> A[Pending action]
+  A --> H{Human approval}
+  H -->|Reject| DB
+  H -->|Approve| L[Atomic claim]
+  L --> P[Provider adapter]
+  P --> M[Meta Graph API]
+  P --> B[Booking provider]
+  P --> DB
+  M --> W[Signed webhook receipt]
+  W --> DB
