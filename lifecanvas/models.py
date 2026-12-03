@@ -34,6 +34,10 @@ class PlanRequest(BaseModel):
     budget_minor: int = Field(ge=0,le=100000000)
     currency: str = Field(default="INR",pattern="^[A-Z]{3}$")
     members: list[str] = Field(default_factory=list,max_length=12)
+    session_id: str | None = Field(default=None,pattern="^[a-zA-Z0-9_-]{1,80}$")
+    model_routing: bool = False
+    memory_enabled: bool = True
+    travel_buffer_minutes: int = Field(default=15,ge=0,le=180)
     excluded_ids: list[str] = Field(default_factory=list,max_length=100)
     @model_validator(mode="after")
     def dates(self):
@@ -42,6 +46,11 @@ class PlanRequest(BaseModel):
         return self
 
 class Memory(BaseModel):
+    category: Literal["episodic","semantic","procedural","multimodal"] = "episodic"
+    tags: list[str] = Field(default_factory=list,max_length=20)
+    happened_at: datetime | None = None
+    importance: float = Field(default=0.5,ge=0,le=1)
+    allow_embedding_provider: bool = False
     title: str = Field(min_length=1,max_length=160)
     note: str = Field(min_length=1,max_length=4000)
     media_url: HttpUrl | None = None

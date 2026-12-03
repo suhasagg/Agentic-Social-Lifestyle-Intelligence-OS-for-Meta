@@ -15,6 +15,12 @@ from .config import tokens, setting
 from .store import Store
 from .models import Profile, Experience, PlanRequest, Memory, ActionRequest, Capture
 from .graph import GRAPH
+from .memory import enrich, public as memory_public, retrieve, consolidate
+from .runtime import execute_run, RunFailed, purge_checkpoints
+from .negotiation import Ballot, create as create_group, get as get_group, visible, vote, reconcile
+from pydantic import BaseModel, Field
+from typing import Literal
+import httpx
 from .providers import execute, model_draft, Disabled, PendingMedia
 
 REQUESTS=Counter("lifecanvas_requests_total","Authenticated requests")
@@ -35,11 +41,20 @@ def owner(credentials: HTTPAuthorizationCredentials | None=Depends(bearer)):
         for name,token in tokens().items():
             if secrets.compare_digest(credentials.credentials,token): user=name
     if not user: raise HTTPException(401,"Unauthorized")
-    with LOCK:
-        q=LIMITS[user]; now=time.monotonic()
-        while q and q[0]<now-60: q.popleft()
-        if len(q)>=60: raise HTTPException(429,"Rate limited")
-        q.append(now)
+    if setting("LC_REDIS_URL"):
+        import redis
+        key="lc:limit:"+hashlib.sha256(user.encode()).hexdigest()+":"+str(int(time.time())//60)
+        try:
+            with redis.Redis.from_url(setting("LC_REDIS_URL"),socket_timeout=2,socket_connect_timeout=2) as client:
+                count=client.eval("local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],120) end; return n",1,key)
+        except Exception: raise HTTPException(503,"Rate limiter unavailable")
+        if count>60: raise HTTPException(429,"Rate limited")
+    else:
+        with LOCK:
+            q=LIMITS[user]; current=time.monotonic()
+            while q and q[0]<current-60: q.popleft()
+            if len(q)>=60: raise HTTPException(429,"Rate limited")
+            q.append(current)
     REQUESTS.inc()
     return user
 
@@ -75,16 +90,23 @@ def catalog(e:Experience,user=Depends(owner),store=Depends(db)):
 def catalog_list(user=Depends(owner),store=Depends(db)): return store.list(user,"catalog")
 @app.post("/v1/memory")
 def memory(m:Memory,user=Depends(owner),store=Depends(db)):
-    key=str(uuid.uuid4());store.put(user,"memory",key,{"id":key,**m.model_dump(mode="json")});return {"id":key}
+    key=str(uuid.uuid4())
+    if m.happened_at and m.happened_at.utcoffset() is None: raise HTTPException(422,"Timezone required")
+    try: record=enrich({"id":key,**m.model_dump(mode="json")})
+    except Exception: raise HTTPException(502,"Embedding provider unavailable")
+    store.put(user,"memory",key,record);store.delete(user,"memory_summary","consolidated")
+    return {"id":key}
 @app.get("/v1/memory")
-def memories(user=Depends(owner),store=Depends(db)): return store.list(user,"memory")
+def memories(user=Depends(owner),store=Depends(db)): return [memory_public(m) for m in store.list(user,"memory")]
 @app.delete("/v1/memory/{key}")
 def delete_memory(key:str,user=Depends(owner),store=Depends(db)):
-    store.delete(user,"memory",key);return {"deleted":True}
+    try: purge_checkpoints(store,user)
+    except ValueError: raise HTTPException(409,"Active run; retry after completion")
+    store.delete(user,"memory",key);store.delete(user,"memory_summary","consolidated");return {"deleted":True}
 @app.post("/v1/capture")
 def capture(c:Capture,user=Depends(owner),store=Depends(db)):
     if not c.consent: raise HTTPException(403,"Capture consent required")
-    key=str(uuid.uuid4());store.put(user,"memory",key,{"id":key,"title":"Wearable context","note":c.context});return {"id":key}
+    key=str(uuid.uuid4());store.put(user,"memory",key,enrich({"id":key,"title":"Wearable context","note":c.context,"category":"multimodal","tags":[]}));return {"id":key}
 @app.post("/v1/plans")
 def plan(q:PlanRequest,user=Depends(owner),store=Depends(db)):
     profiles=[store.get(user,"profile","self") or {}]
@@ -93,13 +115,8 @@ def plan(q:PlanRequest,user=Depends(owner),store=Depends(db)):
         if not p or not p.get("sharing") or not store.get(other,"consent",user) or not store.get(user,"consent",other):
             raise HTTPException(403,"Participant consent missing")
         profiles.append({"interests":p.get("interests",[])})
-    result=GRAPH.invoke({"request":q.model_dump(mode="json"),"profiles":profiles,
-        "catalog":store.list(user,"catalog"),"memories":store.list(user,"memory"),"prior":[],"candidates":[],"insights":[]})
-    key=str(uuid.uuid4())
-    # Do not retain or return other participants' interests/graph paths; retain aggregate plan only.
-    public={k:result[k] for k in ("itinerary","score","evaluation","creator","recovery")}
-    public["agents"]=[i["agent"] for i in result["insights"]]
-    public["id"]=key;store.put(user,"plan",key,public);store.audit(user,"plan_created",key);return public
+    try: return execute_run(store,user,q.model_dump(mode="json"),profiles)
+    except RunFailed as exc: raise HTTPException(503,{"reason":"Workflow failed","run_id":exc.key})
 @app.get("/v1/plans/{key}")
 def get_plan(key:str,user=Depends(owner),store=Depends(db)):
     p=store.get(user,"plan",key)
@@ -183,4 +200,83 @@ async def webhook(request:Request,store=Depends(db)):
     return {"accepted":True,"new":store.receipt(hashlib.sha256(body).hexdigest())}
 @app.delete("/v1/me")
 def erase(user=Depends(owner),store=Depends(db)):
+    try: purge_checkpoints(store,user)
+    except ValueError: raise HTTPException(409,"Active run")
     store.erase(user);return {"deleted_local_data":True,"external_data_deleted":False}
+
+class SearchMemory(BaseModel):
+    query:str=Field(min_length=1,max_length=2000)
+    limit:int=Field(default=8,ge=1,le=30)
+    category:Literal["episodic","semantic","procedural","multimodal"]|None=None
+    external:bool=False
+@app.post("/v1/memory/search")
+def search_memory(q:SearchMemory,user=Depends(owner),store=Depends(db)):
+    try: return retrieve(store.list(user,"memory"),q.query,q.limit,q.external,q.category)
+    except Exception: raise HTTPException(502,"Retrieval provider unavailable")
+@app.post("/v1/memory/consolidate")
+def consolidate_memory(user=Depends(owner),store=Depends(db)): return consolidate(store,user)
+class Feedback(BaseModel):
+    experience_id:str=Field(min_length=1,max_length=80)
+    rating:Literal[-1,1]
+@app.post("/v1/feedback")
+def feedback(f:Feedback,user=Depends(owner),store=Depends(db)):
+    e=store.get(user,"catalog",f.experience_id)
+    if not e: raise HTTPException(404,"Experience not found")
+    store.put(user,"feedback",e["id"],{"id":e["id"],"tags":e["tags"],"rating":f.rating})
+    store.delete(user,"memory_summary","consolidated")
+    return {"saved":True}
+@app.get("/v1/sessions/{key}")
+def session(key:str,user=Depends(owner),store=Depends(db)):
+    s=store.get(user,"session",key)
+    if not s: raise HTTPException(404,"Session not found")
+    return s
+@app.get("/v1/runs/{key}")
+def run_status(key:str,user=Depends(owner),store=Depends(db)):
+    r=store.get(user,"run",key)
+    if not r: raise HTTPException(404,"Run not found")
+    return {"id":key,"status":r["status"],"checkpointed":r["checkpointed"]}
+@app.post("/v1/runs/{key}/resume")
+def resume(key:str,user=Depends(owner),store=Depends(db)):
+    r=store.get(user,"run",key)
+    if not r: raise HTTPException(404,"Run not found")
+    if not r["checkpointed"] or r["status"]!="failed": raise HTTPException(409,"Only failed solo runs can resume")
+    try: return execute_run(store,user,r["request"],[store.get(user,"profile","self") or {}],key)
+    except ValueError: raise HTTPException(409,"Run already claimed")
+    except RunFailed: raise HTTPException(503,{"run_id":key,"reason":"Resume failed"})
+@app.post("/v1/groups")
+def group(q:PlanRequest,user=Depends(owner),store=Depends(db)):
+    try: return create_group(store,user,q)
+    except PermissionError: raise HTTPException(403,"Mutual consent required")
+@app.get("/v1/groups/{organizer}/{key}")
+def group_status(organizer:str,key:str,user=Depends(owner),store=Depends(db)):
+    try: return visible(get_group(store,user,organizer,key),user)
+    except KeyError: raise HTTPException(404,"Group not found")
+@app.put("/v1/groups/{organizer}/{key}/ballot")
+def group_vote(organizer:str,key:str,ballot:Ballot,user=Depends(owner),store=Depends(db)):
+    try: return vote(store,user,organizer,key,ballot)
+    except KeyError: raise HTTPException(404,"Group not found")
+    except ValueError: raise HTTPException(409,"Ballot unavailable or concurrent update")
+@app.post("/v1/groups/{key}/reconcile")
+def group_reconcile(key:str,user=Depends(owner),store=Depends(db)):
+    try: return reconcile(store,user,key)
+    except KeyError: raise HTTPException(404,"Group not found")
+    except PermissionError: raise HTTPException(403,"Consent revoked")
+@app.get("/v1/events")
+def events(user=Depends(owner),store=Depends(db)): return store.events(user)
+class DiscoveryQuery(BaseModel):
+    city:str=Field(min_length=1,max_length=120)
+    query:str=Field(min_length=1,max_length=500)
+@app.post("/v1/discovery")
+async def live_discovery(q:DiscoveryQuery,user=Depends(owner),store=Depends(db)):
+    url,token=setting("DISCOVERY_URL"),setting("DISCOVERY_TOKEN")
+    if not url.startswith("https://") or not token: raise HTTPException(503,"Discovery provider unavailable")
+    try:
+        async with httpx.AsyncClient(timeout=15,follow_redirects=False) as c:
+            r=await c.post(url,json=q.model_dump(),headers={"Authorization":"Bearer "+token})
+            r.raise_for_status();raw=r.json()
+        if not isinstance(raw,list) or len(raw)>100: raise ValueError("Invalid catalog")
+        items=[Experience.model_validate(x) for x in raw]
+        for e in items: store.put(user,"catalog",e.id,e.model_dump(mode="json"))
+        store.emit(user,"catalog.refreshed",{"count":len(items)})
+        return {"imported":len(items),"items":items}
+    except Exception: raise HTTPException(502,"Discovery failed")

@@ -8,6 +8,7 @@ from contextlib import contextmanager
 class Store:
     def __init__(self, path=None):
         self.path = path or os.getenv("LC_DB","lifecanvas.db")
+        self.dsn = None if path else os.getenv("LC_POSTGRES_DSN") or None
         with self.connect() as db:
             db.executescript("""
             CREATE TABLE IF NOT EXISTS objects(
@@ -20,9 +21,17 @@ class Store:
               owner TEXT NOT NULL,event TEXT NOT NULL,ref TEXT NOT NULL,at REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS webhook_receipts(
               digest TEXT PRIMARY KEY, received REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS event_log(
+              owner TEXT NOT NULL,id TEXT PRIMARY KEY,kind TEXT NOT NULL,body TEXT NOT NULL,created REAL NOT NULL);
             """)
     @contextmanager
     def connect(self):
+        if self.dsn:
+            import psycopg
+            from psycopg.rows import dict_row
+            with psycopg.connect(self.dsn,row_factory=dict_row) as conn:
+                yield PGConnection(conn)
+            return
         db=sqlite3.connect(self.path,timeout=10)
         db.row_factory=sqlite3.Row
         try:
@@ -75,5 +84,33 @@ class Store:
             return bool(db.execute("INSERT OR IGNORE INTO webhook_receipts VALUES(?,?)",(digest,time.time())).rowcount)
     def erase(self,owner):
         with self.connect() as db:
-            for table in ("objects","actions","audit"):
+            for table in ("objects","actions","audit","event_log"):
                 db.execute("DELETE FROM "+table+" WHERE owner=?",(owner,))
+
+    def cas(self,owner,kind,key,old,new):
+        with self.connect() as db:
+            return bool(db.execute("UPDATE objects SET body=? WHERE owner=? AND kind=? AND id=? AND body=?",
+               (json.dumps(new),owner,kind,key,json.dumps(old))).rowcount)
+    def insert(self,owner,kind,key,body):
+        with self.connect() as db:
+            return bool(db.execute("INSERT INTO objects VALUES(?,?,?,?) ON CONFLICT(owner,kind,id) DO NOTHING",
+               (owner,kind,key,json.dumps(body))).rowcount)
+    def emit(self,owner,kind,body):
+        key=str(uuid.uuid4())
+        with self.connect() as db:
+            db.execute("INSERT INTO event_log VALUES(?,?,?,?,?)",(owner,key,kind,json.dumps(body),time.time()))
+        return key
+    def events(self,owner):
+        with self.connect() as db:
+            rows=db.execute("SELECT id,kind,body,created FROM event_log WHERE owner=? ORDER BY created DESC LIMIT 100",(owner,)).fetchall()
+        return [{**dict(r),"body":json.loads(r["body"])} for r in rows]
+
+class PGConnection:
+    def __init__(self,conn): self.conn=conn
+    def execute(self,query,params=()):
+        if query.startswith("INSERT OR IGNORE INTO webhook_receipts"):
+            query=query.replace("INSERT OR IGNORE","INSERT")+" ON CONFLICT DO NOTHING"
+        return self.conn.execute(query.replace("?","%s"),params)
+    def executescript(self,script):
+        for sql in script.split(";"):
+            if sql.strip(): self.conn.execute(sql.replace(" REAL "," DOUBLE PRECISION "))

@@ -43,17 +43,17 @@ flowchart TD
     O --> K
 ```
 
-The API is the trust boundary. Every user request is authenticated using constant-time bearer token comparison. A request builds a read-only graph state from the owner's catalog and memory plus explicitly authorized participant interests. Parallel nodes use additive reducers for independent outputs; a list-form LangGraph edge is a barrier waiting for every discovery and intelligence branch. The planner performs bounded beam search for a feasible non-overlapping itinerary. The evaluator checks budget, time window, provenance and nonempty results. Recovery returns an explicit replan suggestion, never fabricates missing options. The creator drafts a caption and shot list. Plans are persisted; external effects are never graph nodes.
+The API is the trust boundary. Every user request is authenticated using constant-time bearer token comparison. A request builds a read-only graph state from the owner's catalog and memory plus explicitly authorized participant interests. Parallel nodes use additive reducers for independent outputs; a list-form LangGraph edge is a barrier waiting for every discovery and intelligence branch. The planner performs bounded beam search for a feasible non-overlapping itinerary. The evaluator checks budget, time window, provenance and nonempty results. Recovery attempts one bounded fallback before returning explicit replan advice. The creator drafts a caption and shot list. Plans are persisted; external effects are never graph nodes.
 
 ### Agents and responsibilities
 
 | Agent | Implemented behavior | Scope |
 |---|---|---|
 | Supervisor | Normalize intent and combine interests; dispatch graph | Deterministic |
-| Life twin | Interest context and memory count | No learned embedding model |
-| GraphRAG | Explicit preference → tag → experience traversal | Local graph retrieval; no vector DB or generative graph QA |
+| Life twin | Interest context and memory count | Explicit feedback and optional external embeddings |
+| GraphRAG | Explicit preference → tag → experience traversal | Local graph traversal and ranking; no indexed graph DB |
 | Social compatibility | Compute shared interests | Mutual consent only |
-| Social negotiation | Explain shared constraints | No independent calendar or agent-to-agent negotiation |
+| Social negotiation | Explain shared constraints | Persisted ballots and constraint reconciliation; no calendar agents |
 | Opportunity | On-demand catalog discovery summary | No autonomous scheduled scans |
 | Dining | Filter and score restaurants | Catalog |
 | Entertainment | Filter and score events | Catalog |
@@ -64,7 +64,7 @@ The API is the trust boundary. Every user request is authenticated using constan
 | Budget | Enforce request currency and budget | Minor units, no FX |
 | Group planning | Beam search over eligible events | Per-person preference utility, no travel buffer |
 | Evaluator | Validate constraints and provenance presence | No LLM judge |
-| Recovery | Suggest exclusions and replanning | User-triggered |
+| Recovery | Suggest exclusions and replanning | Bounded fallback and user-triggered replan |
 | Creator | Caption and vertical storyboard | Optional configured model text draft |
 | Reels | Draft storyboards and approved video container workflow | User supplies hosted video |
 | Nostalgia | Private memory retrieval and titles | No automated photo/video montage |
@@ -173,7 +173,7 @@ Three tools: plan_experience, get_plan, request_booking. Local stdio only. The M
 - Mutual consent is evaluated at plan time; revocation prevents future reads but does not retroactively invalidate aggregate stored plans. Individual interests can be inferred from recommendations; use informed consent.
 - HMAC SHA-256 verifies Meta webhooks and deduplicates identical bodies. Receipts do not parse or trigger business actions.
 - No access tokens committed. Store production secrets in a secret manager. HTTPS reverse proxy, request-size enforcement, provider egress allowlisting and encrypted volume backups are required.
-- Rate limiting is process-local. Run one API replica with a persistent volume; do not horizontally scale SQLite or the local limiter.
+- Rate limiting is process-local. SQLite requires one API replica; the PostgreSQL/Redis profile is available but has not been load-tested.
 - Token rotation, deletion workflow, retention enforcement, OIDC, distributed limiter, per-tenant provider OAuth, legal review, provider event processing, outbox/reconciliation worker and independent security testing remain rollout gates.
 - Shared account publishing is operator-only; operators must verify recipient consent, messaging windows and template eligibility. No automated outreach, private graph extraction or arbitrary tool execution.
 - External model drafts are untrusted text and cannot execute tools. Model use transfers caption content to the configured provider; obtain consent and review data terms.
@@ -194,6 +194,33 @@ Docker runs as an unprivileged user, binds only localhost through Compose, and p
 | Invalid token | HTTP 401 |
 | Model unavailable | HTTP 502/503, deterministic planner unaffected |
 
+## Stateful intelligence upgrade (0.2)
+
+See [system design and agent contracts](docs/system-design.md) for detailed data flows and [memory architecture](docs/memory.svg).
+
+The runtime adds native solo-run LangGraph checkpoints, resume after caught failures, owner-scoped hybrid memory retrieval, opt-in external embeddings, explicit feedback learning, group ballots and constraint reconciliation, bounded evaluator recovery, configurable discovery and PostgreSQL/Redis deployment. Plan requests accept session_id, memory_enabled, model_routing and travel_buffer_minutes.
+
+| Endpoint | Function |
+|---|---|
+| POST /v1/memory/search | Lexical/vector/temporal retrieval |
+| POST /v1/memory/consolidate | Derived tag and preference summary |
+| POST /v1/feedback | Explicit experience feedback |
+| GET /v1/sessions/{id} | Bounded session history |
+| GET /v1/runs/{id} | Durable run status |
+| POST /v1/runs/{id}/resume | Resume failed solo graph |
+| POST /v1/groups | Create consented negotiation |
+| GET /v1/groups/{organizer}/{id} | Inspect authorized negotiation |
+| PUT /v1/groups/{organizer}/{id}/ballot | Accept, decline or counter |
+| POST /v1/groups/{id}/reconcile | Intersect time and budget constraints |
+| POST /v1/discovery | Validate contracted catalog results |
+| GET /v1/events | Owner-scoped event history |
+
+Reference PostgreSQL/Redis deployment: set POSTGRES_PASSWORD and application secrets, then run:
+
+    docker compose -f compose.production.yaml up --build
+
+PostgreSQL stores app state and checkpoint tables; Redis rate-limits via atomic fixed-window counters. The pgvector image is available but indexed pgvector retrieval is not implemented. Discovery is a configurable HTTPS contract accepting {city,query} and returning an array of Experience objects. Model routing is opt-in, transmits request intent only and validates categories. Embedding provider use requires separate explicit ingest/query consent.
+
 ## Implementation boundaries
 
-This is an executable, production-oriented reference implementation, not a fully deployed or audited production service. Live Meta features depend on credentials, permissions and use-case policy. Native device applications, private social graph integration, Vibes rendering, a dedicated Muse adapter, real-time discovery/booking inventory, autonomous participant negotiation, full vector/hybrid GraphRAG, durable graph checkpoints and large-scale distributed infrastructure are **not implemented**. The browser interface exposes a subset of the API; group consent is managed via API. Integration tests use a mocked provider rather than sending real messages or making real bookings. No affiliation with or endorsement by Meta is implied.
+This is an executable, production-oriented reference implementation, not a fully deployed or audited production service. Live Meta features depend on credentials, permissions and use-case policy. Native device applications, private Meta social graph integration, Vibes rendering, native Muse adapter, live inventory without contracted providers, autonomous participant agents, indexed vector/Neo4j retrieval and multi-region infrastructure are **not implemented**. Solo checkpoints and failed-run resumption are implemented; shared group runs omit checkpoints to avoid retaining other participants' profile data. Hard crashes may leave running records requiring operator recovery. Memory deletion purges solo checkpoints but derived plans/session history may remain. The browser interface exposes a subset of the API; group consent is managed via API. Integration tests use a mocked provider rather than sending real messages or making real bookings. No affiliation with or endorsement by Meta is implied.

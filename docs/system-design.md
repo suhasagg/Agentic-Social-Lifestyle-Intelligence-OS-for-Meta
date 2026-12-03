@@ -1,0 +1,73 @@
+# LifeCanvas stateful intelligence design
+
+![Memory system](memory.svg)
+
+## Runtime and agent architecture
+
+```mermaid
+flowchart TB
+  A[Authenticated request] --> R[Memory retrieval and optional model routing]
+  R --> C[Native solo checkpoint]
+  C --> S[Supervisor]
+  S --> D[Six discovery branches]
+  S --> G[Property graph traversal]
+  S --> T[Life twin and social compatibility]
+  S --> B[Opportunity and budget]
+  D --> J[Join barrier]
+  G --> J
+  T --> J
+  B --> J
+  J --> P[Beam planner]
+  P --> E[Evaluator]
+  E --> Q{Recovery decision}
+  Q -->|One bounded fallback| F[Single candidate fallback]
+  F --> E
+  Q -->|Complete| O[Creator and plan output]
+  O --> DB[(Owner-scoped state)]
+```
+
+The API authenticates before retrieving owner data. Initial retrieval uses current intent and up to four previous session intents. Supervisor merges explicit interests and recalled memory tags. Optional validated model categories restrict discovery branches. Reducers merge independent outputs and the join waits for all branches. Graph paths contribute a bounded ranking bonus, explicit feedback contributes a utility weight, and the beam retains 64 feasible alternatives over at most 100 candidates. Currency, integer budget, request window and fixed inter-event buffer are respected. The buffer is not measured travel time. Evaluator rechecks constraints; one bounded single-event fallback is allowed. The graph is read-only.
+
+| Agent | Inputs and output | Limits |
+|---|---|---|
+| Supervisor | Intent/profile/memory → terms and category routes | Validated optional model |
+| Life twin | Interest context and feedback | No sensitive inference |
+| GraphRAG | Profile/memory → tag → experience paths | Bounded local graph |
+| Social compatibility | Mutually consented interests → overlap | No private Meta graph |
+| Social negotiation | Human ballots → reconciled constraints | No synthetic acceptance |
+| Opportunity | Catalog → discovery summary | On demand |
+| Dining/entertainment/travel/social/immersive/commerce | Catalog → eligible scored items | Contracted feed optional |
+| Budget | Currency and spending limit | No FX |
+| Group planner | Candidates → bounded beam search | Heuristic |
+| Evaluator | Itinerary → deterministic constraints | No LLM judge |
+| Recovery | Failed evaluation → constrained fallback | No constraint relaxation |
+| Creator | Itinerary → caption and shot list | Optional model text |
+| Nostalgia | Recalled memory metadata | No cinematic generation |
+| Reels | Storyboard and approval-gated publish | Hosted video required |
+| Wearable | Explicit context input | No native SDK |
+| Booking | Bookable catalog ID → pending action | Contracted provider |
+| Trust | Identity, mutual consent, CAS approval | Static bearer tokens |
+
+## Memory
+Working memory retains 20 session turns, four used for retrieval. Episodic, semantic, procedural and multimodal categories are explicit user-supplied records with tags, timestamps and importance. Procedural text is context, not executable policy. Local signed unigram/bigram hashing (256 dimensions) supports cosine scoring alongside lexical overlap, temporal decay and importance. This is not a trained semantic encoder. Optional external embeddings use a separate opt-in for ingestion and query, validate vector dimensions and match model identity. The graph connects explicit preference and recalled-memory tags to catalog experiences (300 paths maximum). Consolidation produces a non-destructive frequent-tag summary and explicit feedback weights. The planner uses retrieved tags and graph matches, not raw memory notes.
+
+## Checkpoints
+Solo runs use LangGraph SqliteSaver or PostgresSaver with a server-generated owner-hashed thread ID. Failed runs can resume pending tasks or persist a completed snapshot. Group runs omit checkpoints. CAS protects a failed run from competing resume requests. Hard crashes and concurrent session updates require further recovery/coordination; run/plan/session persistence is not one transaction. Deletion purges registered solo threads and summary; plan/session derived references may remain.
+
+## Group negotiation
+```mermaid
+sequenceDiagram
+    participant O as Organizer
+    participant A as API
+    participant M as Member
+    O->>A: Create consented group
+    A-->>M: Persist invitation event
+    M->>A: Submit accept, decline or counter
+    O->>A: Reconcile constraints
+    A-->>O: Intersection or conflict
+    O->>A: Submit reconciled plan request
+```
+CAS prevents lost competing ballot updates. Member access and reconciliation recheck consent. No automatic social messaging or final itinerary acceptance is inferred.
+
+## Deployment
+PostgreSQL holds owner objects, actions, events, audit and native checkpoints. Redis atomically increments expiring fixed-window counters; failure is closed. SQLite remains supported for local usage. Event history is queryable, not Kafka delivery. Discovery accepts an operator-configured HTTPS URL and bearer token; validate the whole response before storing results. Native Muse compatibility requires verification of actual approved API protocol. Existing Meta mutation adapters remain subject to app review and approval. TLS, OIDC, distributed retention, migration discipline, shared object storage, fault injection and load testing remain rollout gates.
