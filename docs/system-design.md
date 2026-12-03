@@ -42,7 +42,7 @@ The API authenticates before retrieving owner data. Initial retrieval uses curre
 | Evaluator | Itinerary → deterministic constraints | No LLM judge |
 | Recovery | Failed evaluation → constrained fallback | No constraint relaxation |
 | Creator | Itinerary → caption and shot list | Optional model text |
-| Nostalgia | Recalled memory metadata | No cinematic generation |
+| Nostalgia | Recalled memory metadata | Private photo montage; no generative cinematic model |
 | Reels | Storyboard and approval-gated publish | Hosted video required |
 | Wearable | Explicit context input | No native SDK |
 | Booking | Bookable catalog ID → pending action | Contracted provider |
@@ -71,3 +71,18 @@ CAS prevents lost competing ballot updates. Member access and reconciliation rec
 
 ## Deployment
 PostgreSQL holds owner objects, actions, events, audit and native checkpoints. Redis atomically increments expiring fixed-window counters; failure is closed. SQLite remains supported for local usage. Event history is queryable, not Kafka delivery. Discovery accepts an operator-configured HTTPS URL and bearer token; validate the whole response before storing results. Native Muse compatibility requires verification of actual approved API protocol. Existing Meta mutation adapters remain subject to app review and approval. TLS, OIDC, distributed retention, migration discipline, shared object storage, fault injection and load testing remain rollout gates.
+
+## Multimodal media and nostalgia
+
+```mermaid
+flowchart LR
+  U[Consented image upload] --> V[Byte and pixel validation]
+  V --> N[JPEG normalization]
+  N --> M[(Owner media directory)]
+  M --> R[Bounded FFmpeg renderer]
+  R --> P[Private vertical MP4]
+  P --> H[Authorized external hosting]
+  H --> A[Separate Reel approval]
+```
+
+The media API caps uploads at 10 MiB, normalizes decoded images to RGB JPEG with EXIF stripped, and uses owner-scoped IDs. The renderer accepts only local normalized images, fixed subprocess arguments, temporary directories, a 90-second timeout and at most 60 seconds of source duration. The resulting MP4 is a slideshow, not AI-generated cinematic video. User-level erasure deletes the local media directory; individual asset deletion, quotas, moderation, object storage, worker isolation and signed public hosting remain production rollout gates. Concurrent erasure/rendering is not coordinated.

@@ -6,6 +6,7 @@ services:
       LC_POSTGRES_DSN: postgresql://canvas:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/canvas
       LC_REDIS_URL: redis://redis:6379/0
     ports: ["127.0.0.1:8000:8000"]
+    volumes: [media:/data]
     depends_on:
       postgres:
         condition: service_healthy
@@ -34,4 +35,5 @@ services:
       timeout: 3s
       retries: 20
 volumes:
+  media:
   postgres:

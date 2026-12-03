@@ -66,8 +66,8 @@ The API is the trust boundary. Every user request is authenticated using constan
 | Evaluator | Validate constraints and provenance presence | No LLM judge |
 | Recovery | Suggest exclusions and replanning | Bounded fallback and user-triggered replan |
 | Creator | Caption and vertical storyboard | Optional configured model text draft |
-| Reels | Draft storyboards and approved video container workflow | User supplies hosted video |
-| Nostalgia | Private memory retrieval and titles | No automated photo/video montage |
+| Reels | Draft storyboards and approved video container workflow | Local montage or user-supplied video; authorized hosting required |
+| Nostalgia | Private memory retrieval and titles | Local consented MP4 montage available via media API |
 | Wearable | Consent-gated context capture endpoint | Client bridge required |
 | Booking | Identify eligible experiences and create pending action | Contracted provider required |
 | Trust | Tenant authentication, mutual consent and action approval | Single operator provider credentials |
@@ -220,6 +220,10 @@ Reference PostgreSQL/Redis deployment: set POSTGRES_PASSWORD and application sec
     docker compose -f compose.production.yaml up --build
 
 PostgreSQL stores app state and checkpoint tables; Redis rate-limits via atomic fixed-window counters. The pgvector image is available but indexed pgvector retrieval is not implemented. Discovery is a configurable HTTPS contract accepting {city,query} and returning an array of Experience objects. Model routing is opt-in, transmits request intent only and validates categories. Embedding provider use requires separate explicit ingest/query consent.
+
+### Private media and nostalgia studio
+
+The media service accepts explicitly consented JPEG/PNG/WebP uploads (raw request body, X-Media-Consent: yes), normalizes to JPEG and strips metadata. POST /v1/media/montage accepts {"image_ids":["owner-image-uuid"],"seconds_per_image":3,"consent":true}. FFmpeg renders a real 720×1280 H.264 MP4 from 1–12 authorized images. GET /v1/media lists assets, GET /v1/media/{id} streams a private asset. Local Docker includes FFmpeg. Native installs need FFmpeg on PATH. Generated media is not automatically published; authorized hosting is required for the Instagram Reels adapter.
 
 ## Implementation boundaries
 

@@ -202,6 +202,8 @@ async def webhook(request:Request,store=Depends(db)):
 def erase(user=Depends(owner),store=Depends(db)):
     try: purge_checkpoints(store,user)
     except ValueError: raise HTTPException(409,"Active run")
+    from .media import erase_media
+    erase_media(user)
     store.erase(user);return {"deleted_local_data":True,"external_data_deleted":False}
 
 class SearchMemory(BaseModel):
@@ -280,3 +282,30 @@ async def live_discovery(q:DiscoveryQuery,user=Depends(owner),store=Depends(db))
         store.emit(user,"catalog.refreshed",{"count":len(items)})
         return {"imported":len(items),"items":items}
     except Exception: raise HTTPException(502,"Discovery failed")
+
+from .media import MediaRender, ingest_image, render_montage, asset_path
+@app.post("/v1/media/images")
+async def upload_image(request:Request,user=Depends(owner),store=Depends(db)):
+    # Upload is a deliberate action; the consent header acknowledges authorization.
+    if request.headers.get("X-Media-Consent")!="yes": raise HTTPException(403,"Media consent required")
+    payload=bytearray()
+    async for part in request.stream():
+        payload.extend(part)
+        if len(payload)>10*1024*1024: raise HTTPException(413,"Image too large")
+    try: return ingest_image(store,user,bytes(payload))
+    except ValueError: raise HTTPException(422,"Invalid or unsupported image")
+@app.post("/v1/media/montage")
+def montage(q:MediaRender,user=Depends(owner),store=Depends(db)):
+    if not q.consent: raise HTTPException(403,"Consent required")
+    try: return render_montage(store,user,q)
+    except KeyError: raise HTTPException(404,"Image not found")
+    except Exception: raise HTTPException(503,"Rendering unavailable")
+@app.get("/v1/media")
+def media_list(user=Depends(owner),store=Depends(db)): return store.list(user,"media")
+@app.get("/v1/media/{key}")
+def media_file(key:str,user=Depends(owner),store=Depends(db)):
+    record=store.get(user,"media",key)
+    if not record: raise HTTPException(404,"Media not found")
+    path=asset_path(user,key,record["extension"])
+    if not path.is_file(): raise HTTPException(404,"Media missing")
+    return FileResponse(path,media_type=record["mime"],headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
